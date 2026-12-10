@@ -61,6 +61,8 @@ DEFAULTS = {
     "sources": {
         "claude_code": {"enabled": True, "roots": ["~/.claude/projects"], "idle_minutes": 30},
         "codex": {"enabled": True, "roots": ["~/.codex/sessions", "~/.codex/archived_sessions"], "idle_minutes": 30},
+        # Пустой roots — каталог Cursor этой ОС. idle 0: файл общий на все чаты и меняется, пока Cursor открыт.
+        "cursor": {"enabled": True, "roots": [], "idle_minutes": 0},
         "kimi": {
             "enabled": True,
             "roots": [
@@ -174,12 +176,15 @@ def write_raw(raw: dict) -> None:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
                                          prefix=f".{path.name}.", suffix=".tmp", delete=False) as out:
             temporary = out.name
-            os.fchmod(out.fileno(), 0o600)
+            from .platform import restrict_fd
+            restrict_fd(out.fileno())
             json.dump(raw, out, ensure_ascii=False, indent=2)
             out.write("\n")
             out.flush()
             os.fsync(out.fileno())
         os.replace(temporary, path)
+        from .platform import restrict
+        restrict(path)
     finally:
         if temporary and os.path.exists(temporary):
             os.unlink(temporary)

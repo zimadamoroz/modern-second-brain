@@ -164,6 +164,7 @@ def build(conn: sqlite3.Connection, cfg: dict) -> Path:
     out = Path(cfg["db_path"]).expanduser().parent / "dashboard.html"
     tmp = out.with_name(out.name + ".tmp")
     tmp.write_text(html, encoding="utf-8")
-    os.chmod(tmp, 0o600)
+    from .platform import restrict
+    restrict(tmp)
     os.replace(tmp, out)
     return out

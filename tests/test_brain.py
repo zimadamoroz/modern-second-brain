@@ -53,6 +53,7 @@ def make_cfg(tmp: Path) -> dict:
     cfg["sources"]["kimi"]["roots"] = [str(tmp / "kimi" / "sessions")]
     cfg["llm"]["min_chars"] = 0  # старые тесты пересказа — на коротких текстах
     cfg["sources"]["github"]["enabled"] = False  # в настоящий GitHub тесты не ходят
+    cfg["sources"]["cursor"] = {"enabled": False, "roots": [str(tmp / "cursor")], "idle_minutes": 0}
     return cfg
 
 
@@ -118,6 +119,7 @@ def compress(path: Path) -> Path:
     except RuntimeError:
         raise unittest.SkipTest("нет zstd")
     subprocess.run([zstd, "-q", "--rm", str(path)], check=True)
+    path.unlink(missing_ok=True)  # Windows-сборка zstd иногда оставляет исходник
     return path.with_name(path.name + ".zst")
 
 
@@ -249,9 +251,9 @@ class RegistryTests(unittest.TestCase):
     def test_every_connector_is_described(self):
         reg = connectors.registry()
         self.assertEqual([r["source"] for r in reg],
-                         ["claude_code", "codex", "chatgpt", "github", "gmail", "yandex_mail", "kimi", "notion", "youtube", "telegram"])
+                         ["claude_code", "codex", "cursor", "chatgpt", "github", "gmail", "yandex_mail", "kimi", "notion", "youtube", "telegram"])
         self.assertEqual([r["connector"] for r in reg],
-                         ["claude_code", "codex", "chatgpt_export", "github", "gmail", "yandex_mail", "kimi", "notion", "youtube", "telegram"])
+                         ["claude_code", "codex", "cursor", "chatgpt_export", "github", "gmail", "yandex_mail", "kimi", "notion", "youtube", "telegram"])
         for r in reg:
             self.assertTrue(r["title"] and r["about"], r)
         types = {r["source"]: r["type"] for r in reg}
@@ -451,7 +453,8 @@ class DashboardTests(unittest.TestCase):
         html = path.read_text(encoding="utf-8")
         self.assertEqual(html.count("</script>"), 1)
         self.assertNotIn("/*__DATA__*/", html)
-        self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
+        from brain.platform import is_private
+        self.assertTrue(is_private(path))
         start = html.index("const DATA = ") + len("const DATA = ")
         data = json.loads(html[start:html.index(";\n", start)].replace("<\\/", "</"))
         self.assertEqual([r["title"] for r in data["records"]], ["Обычный", "Опасное </script><b>название"])
@@ -501,6 +504,12 @@ class ProjectKeyTests(unittest.TestCase):
         self.assertEqual(project_key("~/Documents/Codex/2026-11-06/site/app")[0], "app")
         self.assertEqual(project_key("~/dev/client/.claude/worktrees/eager-varahamihira-7b868a"), ("client", "client"))
         self.assertEqual(project_key("/Users/someone/dev/client"), ("client", "client"))
+        self.assertEqual(project_key("/home/someone/dev/client"), ("client", "client"))
+        # Папка на Windows и репозиторий GitHub с тем же именем — один ключ.
+        self.assertEqual(project_key(r"C:\xampp\htdocs\nidera"), ("nidera", "nidera"))
+        self.assertEqual(project_key(r"C:\xampp\htdocs\nidera")[0], project_key("acme/nidera")[0])
+        self.assertEqual(project_key("file:///C:/xampp/htdocs/nidera")[0], "nidera")
+        self.assertEqual(project_key("C:/Users/someone/dev/client"), ("client", "client"))
 
     def test_aliases_and_ignore_from_config(self):
         from brain import projects
@@ -1736,7 +1745,8 @@ class MCPTests(unittest.TestCase):
         run = lambda *args: subprocess.run([sys.executable, "-m", "brain.cli", *args], env=env, timeout=30,
                                            capture_output=True)
         self.assertTrue(run("recent").stdout.decode().startswith("Что нового за 3 дня: 2 записи, 2 проекта"))
-        self.assertTrue(run("project", "bot").stdout.decode().startswith("Проект club-bot\n"))
+        project = run("project", "bot").stdout.decode().replace("\r\n", "\n")
+        self.assertTrue(project.startswith("Проект club-bot\n"), project)
         self.assertIn("Вебхук бота", run("search", "вебхук", "--project", "bot", "--days", "7").stdout.decode())
         missing = run("project", "нет такого")
         self.assertEqual(missing.returncode, 1)

@@ -9,7 +9,9 @@ import { CheckResult, CopyButton, SetupStep, type StepMark } from "../components
 import { SourcesStep, ready } from "../components/SourcesStep";
 import { plural } from "../format";
 
-const MCP_TABS = [["claude_code", "Claude Code"], ["codex", "Codex"], ["claude_desktop", "Claude Desktop"]] as const;
+const MCP_TABS = [
+  ["claude_code", "Claude Code"], ["codex", "Codex"], ["claude_desktop", "Claude Desktop"], ["cursor", "Cursor"],
+] as const;
 type McpTab = (typeof MCP_TABS)[number][0];
 
 export function SetupPage({ notify, onStep, onDone }: {
@@ -106,21 +108,21 @@ export function SetupPage({ notify, onStep, onDone }: {
         <h1>{first ? "Настроим второй мозг" : "Настройки"}</h1>
         <p className="lede">
           {first
-            ? "Пять шагов, каждый можно пропустить и вернуться позже. Ключи и пароли вводятся только здесь: страница открыта на твоём компьютере, секреты сразу уходят в связку ключей macOS — в файлы и чаты они не попадают."
-            : "Изменения сохраняются сразу. Секреты хранятся в связке ключей macOS и сюда не возвращаются — их можно только заменить."}
+            ? `Пять шагов, каждый можно пропустить и вернуться позже. Ключи и пароли вводятся только здесь: страница открыта на твоём компьютере, секреты сразу уходят в ${state.secrets.in} — в файлы и чаты они не попадают.`
+            : `Изменения сохраняются сразу. Секреты хранятся в ${state.secrets.kept} и сюда не возвращаются — их можно только заменить.`}
         </p>
       </header>
 
       <div className="su-steps">
-        <ModelStep model={state.model} mark={marks[0]} onSaved={(model, check) => {
+        <ModelStep model={state.model} mark={marks[0]} savedLabel={state.secrets.saved_key} onSaved={(model, check) => {
           setState((cur) => cur && { ...cur, model });
           setModelCheck(check);
         }} />
-        <SourcesStep sources={state.sources} on={on} first={first} onSaved={saveSource}
+        <SourcesStep sources={state.sources} on={on} first={first} savedLabel={state.secrets.saved} onSaved={saveSource}
           onToggle={(name, next) => setOn((prev) => ({ ...prev, [name]: next }))} />
 
         <SetupStep n={3} id="s-mcp" title="Подключить к нейронкам" mark="opt"
-          lead="Чтобы Claude и Codex искали по твоей истории и знали, что верно сейчас. Скопируй команду в терминал или настройки программы и перезапусти её.">
+          lead="Чтобы Claude, Codex и Cursor искали по твоей истории и знали, что верно сейчас. Скопируй команду в терминал или настройки программы и перезапусти её.">
           <div className="seg su-seg" role="group" aria-label="Программа">
             {MCP_TABS.map(([id, label]) => (
               <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>
@@ -129,8 +131,10 @@ export function SetupPage({ notify, onStep, onDone }: {
           <div className="su-code" id="mcpcode"><pre>{state.mcp[tab]}</pre><CopyButton text={state.mcp[tab]} /></div>
           <p className="hint su-note">
             {tab === "claude_desktop"
-              ? "Вставь в ~/Library/Application Support/Claude/claude_desktop_config.json и перезапусти Claude Desktop."
-              : "Выполни в терминале и перезапусти программу: инструменты читаются при запуске."}
+              ? `Вставь в ${state.mcp.claude_desktop_path} и перезапусти Claude Desktop. Если в файле уже есть mcpServers — добавь brain рядом, не затирая остальное.`
+              : tab === "cursor"
+                ? `Вставь в ${state.mcp.cursor_path} и перезапусти Cursor. Если файл уже есть — добавь сервер brain в mcpServers.`
+                : "Выполни в терминале и перезапусти программу: инструменты читаются при запуске."}
           </p>
         </SetupStep>
 
@@ -140,7 +144,11 @@ export function SetupPage({ notify, onStep, onDone }: {
             <span>Синхронизировать каждые 15 минут в фоне</span>
           </label>
           <p className="hint su-note" id="autostate">
-            {first ? "Включится, когда нажмёшь «Готово». Работает, пока Mac не спит; панель открывать не нужно." : state.autostart.status}
+            {first
+              ? state.platform === "win32"
+                ? "Включится, когда нажмёшь «Готово». Каждые 15 минут, без окна, панель открывать не нужно."
+                : "Включится, когда нажмёшь «Готово». Работает, пока Mac не спит; панель открывать не нужно."
+              : state.autostart.status}
           </p>
           <CheckResult check={autoCheck} />
         </SetupStep>

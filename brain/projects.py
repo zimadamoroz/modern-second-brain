@@ -5,7 +5,9 @@ import fnmatch
 import re
 import sqlite3
 from collections import Counter
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+from urllib.parse import unquote, urlparse
 
 
 class ProjectError(ValueError):
@@ -26,7 +28,11 @@ NO_PROJECT = re.compile(
 )
 # Рабочая копия Claude Code (…/проект/.claude/worktrees/имя) относится к самому проекту.
 WORKTREE = re.compile(r"^(.+?)/\.claude/worktrees/[^/]+(?:/.*)?$")
-HOME = re.compile(r"^/Users/[^/]+(?=/|$)")
+_HOME_MAC = re.compile(r"^/Users/[^/]+(?=/|$)")
+_HOME_LINUX = re.compile(r"^/home/[^/]+(?=/|$)")
+_HOME_WIN = re.compile(r"^[A-Za-z]:/Users/[^/]+(?=/|$)", re.I)
+_FILE_URI = re.compile(r"^file:", re.I)
+_WIN_DRIVE_URI = re.compile(r"^/[A-Za-z]:")
 NONE = ("", "без проекта")
 
 _aliases: Dict[str, str] = {}
@@ -46,9 +52,36 @@ def configure(cfg: Optional[dict]) -> None:
     _ignore[:] = [str(x) for x in (cfg.get("project_ignore") or [])]
 
 
+def normalize_project_path(project: Optional[str]) -> str:
+    """Путь к одному виду: прямые слэши, домашний каталог как ~, file:// распакован.
+
+    C:\\xampp\\htdocs\\nidera и file:///C:/xampp/htdocs/nidera дают один и тот же хвост,
+    что и репозиторий owner/nidera: ключ считается по последней папке.
+    """
+    p = (project or "").strip()
+    if not p or p == "~":
+        return p
+    if _FILE_URI.match(p):
+        path = unquote(urlparse(p).path or "")
+        if _WIN_DRIVE_URI.match(path):
+            path = path[1:]
+        p = path or p
+    p = p.replace("\\", "/")
+    if not re.match(r"^[A-Za-z]:/$", p):
+        p = p.rstrip("/")
+    home = str(Path.home()).replace("\\", "/")
+    folded = p.casefold()
+    home_folded = home.casefold()
+    if home and (folded == home_folded or folded.startswith(home_folded + "/")):
+        return "~" + p[len(home):]
+    p = _HOME_MAC.sub("~", p)
+    p = _HOME_LINUX.sub("~", p)
+    return _HOME_WIN.sub("~", p)
+
+
 def project_key(project: Optional[str]) -> Tuple[str, str]:
-    """Ключ и имя проекта. Папка ~/…/club-landing и репозиторий vladilenm/club_landing — один проект."""
-    p = HOME.sub("~", (project or "").rstrip("/"))
+    """Ключ и имя проекта. Папка ~/…/club-landing, C:\\…\\nidera и репозиторий owner/nidera — один проект."""
+    p = normalize_project_path(project)
     if "/scratch-workspaces/" in p:
         return "scratch", "Черновики"
     tree = WORKTREE.match(p)

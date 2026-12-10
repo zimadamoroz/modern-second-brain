@@ -19,14 +19,24 @@ from .timeutil import parse
 GRACE_SECONDS = 5 * 60
 
 
+def _norm_path(path: str) -> str:
+    """Сравнение исключений не зависит от слэшей. На Windows пути ещё и без регистра."""
+    text = os.path.expanduser(path or "").replace("\\", "/")
+    if len(text) > 1:
+        text = text.rstrip("/")
+    if os.name == "nt":
+        text = text.casefold()
+    return text
+
+
 def excluded_prefixes(cfg: dict) -> List[str]:
-    return [os.path.expanduser(p).rstrip("/") for p in cfg.get("exclude_projects") or []]
+    return [_norm_path(p) for p in cfg.get("exclude_projects") or []]
 
 
 def is_excluded(project: Optional[str], prefixes: List[str]) -> bool:
     if not project:
         return False
-    path = os.path.expanduser(project)
+    path = _norm_path(project)
     return any(path == p or path.startswith(p + "/") for p in prefixes)
 
 

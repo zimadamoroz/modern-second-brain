@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import sqlite3
 from pathlib import Path
 from typing import List, Optional, Set, Tuple
@@ -169,10 +168,8 @@ def connect(path: str) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode = WAL")
     conn.executescript(SCHEMA)
     migrate(conn)
-    try:
-        os.chmod(p, 0o600)
-    except OSError:
-        pass
+    from .platform import restrict
+    restrict(p)
     return conn
 
 
@@ -251,9 +248,16 @@ def set_file_state(conn: sqlite3.Connection, path: str, mtime: float, size: int)
 
 def forget_files(conn: sqlite3.Connection, roots: List[str], keep: Set[str]) -> int:
     """Забывает файлы в папках roots, которых больше нет на диске (их нет среди keep)."""
-    prefixes = tuple(r.rstrip("/") + "/" for r in roots)
-    gone = [(r["path"],) for r in conn.execute("SELECT path FROM file_state")
-            if prefixes and r["path"].startswith(prefixes) and r["path"] not in keep]
+    def slash(path: str) -> str:
+        return path.replace("\\", "/").rstrip("/")
+
+    prefixes = tuple(slash(r) for r in roots if r)
+    gone = []
+    for row in conn.execute("SELECT path FROM file_state"):
+        path = row["path"]
+        folded = slash(path)
+        if prefixes and any(folded == p or folded.startswith(p + "/") for p in prefixes) and path not in keep:
+            gone.append((path,))
     conn.executemany("DELETE FROM file_state WHERE path = ?", gone)
     return len(gone)
 

@@ -5,7 +5,6 @@
 """
 from __future__ import annotations
 
-import os
 import re
 import sqlite3
 import subprocess
@@ -191,12 +190,11 @@ def sync_running(cfg: dict) -> bool:
 
 
 def start_sync(cfg: dict, run: Callable = subprocess.run) -> str:
-    """Запуск синхронизации из панели — той же задачей autostart, что значок: launchd не даст запустить вторую."""
+    """Запуск синхронизации из панели — той же задачей, что автозапуск: вторая копия не стартует."""
     if sync_running(cfg):
         raise SyncError("Синхронизация уже идёт")
     try:
-        done = run(["/bin/launchctl", "kickstart", f"gui/{os.getuid()}/{autostart.LABEL}"],
-                   capture_output=True, text=True, timeout=10)
+        done = run(autostart.kick_command(), capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         done = None
     if done is None or done.returncode != 0:

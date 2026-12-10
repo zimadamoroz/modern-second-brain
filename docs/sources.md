@@ -8,7 +8,8 @@
 | Имя в config | Что | Что нужно |
 |---|---|---|
 | `claude_code` | разговоры Claude Code | ничего |
-| `codex` | разговоры Codex | `zstd` для сжатых сессий: `brew install zstd` |
+| `codex` | разговоры Codex | `zstd` для сжатых сессий: на Mac `brew install zstd`, на Windows он есть в Git for Windows |
+| `cursor` | чаты Cursor: агент и вопросы | ничего, история находится сама |
 | `kimi` | разговоры Kimi Code / Kimi CLI | ничего |
 | `chatgpt_export` | чаты ChatGPT | архив экспорта в `inbox/` |
 | `github` | PR, issues, коммиты, README | `gh`, вход: `gh auth login` |
@@ -16,6 +17,22 @@
 | `notion` | страницы и записи баз | персональный API-токен |
 | `youtube` | видео своих каналов, статистика, комментарии | ключ YouTube Data API |
 | `telegram` | посты своих публичных каналов | имя канала |
+
+## Cursor
+
+Чаты Cursor (агент и обычные вопросы) читаются из баз программы, ничего включать в самом Cursor не нужно.
+
+- Windows: `%APPDATA%\Cursor\User\globalStorage\state.vscdb` и `%APPDATA%\Cursor\User\workspaceStorage\<папка>\`
+- macOS: `~/Library/Application Support/Cursor/User/` — те же файлы
+
+У каждого чата — заголовок, реплики, время и папка воркспейса, поэтому `C:\xampp\htdocs\nidera` попадает
+в тот же проект, что репозиторий `кто-то/nidera`. База открывается только на чтение (если файл занят —
+берётся копия), в Cursor ничего не пишется. Незнакомый формат новой версии пропускается, синхронизация
+из-за этого не останавливается.
+
+```bash
+brain sync --source cursor --no-summarize
+```
 
 ## Codex
 

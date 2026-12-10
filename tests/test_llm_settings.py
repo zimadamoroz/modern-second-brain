@@ -57,7 +57,8 @@ class ModelSettingsTests(unittest.TestCase):
         self.assertFalse(stored["llm"]["json_mode"])
         self.assertEqual(config.load()["llm"]["model"], "new-model")
         self.assertEqual(result["current"]["model"], "new-model")
-        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        from brain.platform import is_private
+        self.assertTrue(is_private(self.path))
         self.assertEqual(list(self.path.parent.glob(".config.json.*.tmp")), [])
 
     def test_switching_restores_profiles_and_does_not_reuse_env_key(self):
@@ -218,7 +219,8 @@ class KeychainKeyTests(unittest.TestCase):
         with patch.object(llm_settings.secret_store, "put", side_effect=RuntimeError("отказ")):
             llm_settings.save({"base_url": self.URL, "model": "m", "api_key": "sk-new"})
         self.assertEqual(json.loads(self.path.read_text())["llm"]["api_key"], "sk-new")
-        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        from brain.platform import is_private
+        self.assertTrue(is_private(self.path))
 
     def test_summarize_sends_keychain_key(self):
         self.write({})

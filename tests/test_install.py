@@ -115,7 +115,7 @@ class RepoHygieneTests(unittest.TestCase):
 
     def shipped(self):
         return subprocess.run(["git", "-C", str(ROOT), "ls-files", "bin", "brain", "menubar", "install.sh",
-                               "config.example.json", *self.DOCS],
+                               "install.ps1", "config.example.json", *self.DOCS],
                               capture_output=True, text=True, check=True).stdout.split()
 
     def test_docs_point_to_panel_not_old_wizard(self):
@@ -135,6 +135,19 @@ class RepoHygieneTests(unittest.TestCase):
 
 
 class LauncherTests(unittest.TestCase):
+    def test_windows_launcher_points_at_cli(self):
+        text = (ROOT / "bin" / "brain.cmd").read_text(encoding="utf-8")
+        self.assertIn("brain.cli", text)
+        self.assertIn("sys.path.insert", text)
+
+    @unittest.skipUnless(os.name == "nt", "brain.cmd запускается на Windows")
+    def test_brain_cmd_help(self):
+        result = subprocess.run(["cmd", "/c", str(ROOT / "bin" / "brain.cmd"), "--help"],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("autostart", result.stdout)
+
+    @unittest.skipUnless(os.name != "nt", "bin/brain — shell-скрипт; на Windows команда brain.cmd")
     def test_brain_works_through_symlink(self):
         tmp = Path(tempfile.mkdtemp())
         (tmp / "bin").mkdir()
@@ -145,6 +158,7 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("autostart", result.stdout)
 
+    @unittest.skipUnless(os.name != "nt", "bin/brain — shell-скрипт; на Windows команда brain.cmd")
     def test_brain_ignores_other_copy_in_current_folder(self):
         """Запуск из папки с другой копией проекта не должен брать её код и её config.json."""
         tmp = Path(tempfile.mkdtemp())
@@ -156,6 +170,20 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("ЧУЖАЯ КОПИЯ", result.stdout)
         self.assertIn("autostart", result.stdout)
+
+
+class InstallPs1Tests(unittest.TestCase):
+    def test_script_is_a_noninteractive_one_liner_for_this_fork(self):
+        text = (ROOT / "install.ps1").read_text(encoding="utf-8-sig")
+        self.assertTrue(text.startswith("# Установка"))
+        self.assertIn("zimadamoroz/modern-second-brain", text)
+        self.assertIn("BRAIN_HOME", text)
+        self.assertIn("BRAIN_NO_SETUP", text)
+        self.assertIn("ExecutionPolicy", text)
+        self.assertIn("-m venv", text)
+        self.assertNotIn("Read-Host", text)
+        self.assertNotIn("vladilen", text.lower())
+        self.assertNotIn("ВСТАВЬ", text)
 
 
 if __name__ == "__main__":

@@ -15,10 +15,12 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Iterator, List, Optional, Tuple
 
 from ..timeutil import to_iso
@@ -26,6 +28,7 @@ from .base import ApiConnector, Batch, Field, Record, clip
 
 DISCUSSION_BATCH = 20
 # launchd запускает sync с PATH=/usr/bin:/bin:/usr/sbin:/sbin — Homebrew туда не попадает.
+# Планировщик Windows тоже не видит пользовательский PATH: gh ищем в стандартных местах.
 GH_FALLBACKS = ("/opt/homebrew/bin/gh", "/usr/local/bin/gh")
 NEXT_LINK = re.compile(r'<([^>]+)>;\s*rel="next"')
 REVIEW_STATE = {"APPROVED": "одобрено", "CHANGES_REQUESTED": "нужны правки", "DISMISSED": "отозвано"}
@@ -43,10 +46,29 @@ class Fatal(RuntimeError):
     """Нет доступа, лимит или связи — дальше в этом прогоне идти бессмысленно."""
 
 
+def _gh_fallbacks() -> List[str]:
+    extra = list(GH_FALLBACKS)
+    if os.name == "nt":
+        local = os.environ.get("LOCALAPPDATA", "")
+        program = os.environ.get("ProgramFiles", r"C:\Program Files")
+        extra.extend((
+            os.path.join(program, "GitHub CLI", "gh.exe"),
+            os.path.join(local, "GitHub CLI", "gh.exe") if local else "",
+            str(Path.home() / "scoop" / "shims" / "gh.exe"),
+        ))
+    return [p for p in extra if p]
+
+
 def gh_token_command() -> List[str]:
-    path = shutil.which("gh") or next((p for p in GH_FALLBACKS if os.path.exists(p)), None)
+    path = shutil.which("gh") or next((p for p in _gh_fallbacks() if os.path.exists(p)), None)
     if not path:
-        raise RuntimeError("GitHub: не найден gh — поставь его (brew install gh) и выполни gh auth login")
+        if os.name == "nt":
+            hint = "поставь его (winget install GitHub.cli) и выполни gh auth login"
+        elif sys.platform == "darwin":
+            hint = "поставь его (brew install gh) и выполни gh auth login"
+        else:
+            hint = "поставь GitHub CLI и выполни gh auth login"
+        raise RuntimeError(f"GitHub: не найден gh — {hint}")
     return [path, "auth", "token"]
 
 

@@ -1,0 +1,193 @@
+"""Чаты Cursor: синтетическая state.vscdb, только чтение, проект по папке воркспейса."""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import pathlib as _pathlib, sys as _sys  # noqa: E401
+_sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
+import _pin_security  # noqa: F401,E402
+from brain import db  # noqa: E402
+from brain import sync as sync_mod  # noqa: E402
+from brain.connectors.cursor import CursorConnector  # noqa: E402
+from brain.projects import project_key  # noqa: E402
+from brain.timeutil import to_iso  # noqa: E402
+from test_brain import make_cfg  # noqa: E402
+
+CID = "comp-1"
+RICH = {"root": {"children": [{"type": "paragraph", "children": [{"type": "text", "text": "Из richText"}]}]}}
+
+
+def write_db(path: Path, disk=(), items=()) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value TEXT)")
+    conn.execute("CREATE TABLE ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value TEXT)")
+    conn.executemany("INSERT INTO cursorDiskKV (key, value) VALUES (?, ?)", disk)
+    conn.executemany("INSERT INTO ItemTable (key, value) VALUES (?, ?)", items)
+    conn.commit()
+    conn.close()
+    return path
+
+
+def tree(root: Path) -> Path:
+    """Каталог User, как у Cursor: глобальная база и один воркспейс с папкой nidera."""
+    user = root / "User"
+    composer = {
+        "composerId": CID,
+        "name": "Правка лендинга",
+        "createdAt": 1700000000000,
+        "lastUpdatedAt": 1700003600000,
+        "unifiedMode": "agent",
+        "fullConversationHeadersOnly": [
+            {"bubbleId": "u", "type": 1},
+            {"bubbleId": "a", "type": 2},
+            {"bubbleId": "empty", "type": 2},
+        ],
+    }
+    inline = {
+        "composerId": "comp-inline",
+        "conversation": [
+            {"type": 1, "text": "Привет из старого формата"},
+            {"type": 2, "text": "И тебе привет"},
+        ],
+        "createdAt": "2026-01-02T03:04:05Z",
+    }
+    rich = {
+        "composerId": "comp-rich",
+        "name": "Rich",
+        "conversation": [{"type": 1, "text": "", "richText": json.dumps(RICH)},
+                         {"type": 2, "text": "Принял"}],
+    }
+    disk = [
+        (f"composerData:{CID}", json.dumps(composer)),
+        (f"bubbleId:{CID}:u", json.dumps({"type": 1, "text": "Поправь шапку в nidera", "createdAt": 1700000000000})),
+        (f"bubbleId:{CID}:a", json.dumps({"type": 2, "text": "Поправил шапку."})),
+        (f"bubbleId:{CID}:empty", json.dumps({"type": 2, "text": ""})),
+        ("composerData:comp-inline", json.dumps(inline)),
+        ("composerData:comp-rich", json.dumps(rich)),
+        ("composerData:bad", "это не json"),
+        ("composerData:empty", json.dumps({"composerId": "empty", "conversation": [{"type": 2, "text": "без вопроса"}]})),
+    ]
+    write_db(user / "globalStorage" / "state.vscdb", disk)
+    ws = user / "workspaceStorage" / "abc123"
+    ws.mkdir(parents=True)
+    (ws / "workspace.json").write_text(json.dumps({"folder": "file:///C:/xampp/htdocs/nidera"}), encoding="utf-8")
+    ask = {"tabs": [{"tabId": "ask-1", "chatTitle": "Вопрос про CSS", "bubbles": [
+        {"type": "user", "text": "Какой цвет кнопки?"},
+        {"type": "ai", "text": "Синий."},
+    ]}]}
+    write_db(ws / "state.vscdb", items=[
+        ("composer.composerData", json.dumps({"allComposers": [{"composerId": CID}]})),
+        ("workbench.panel.aichat.view.aichat.chatdata", json.dumps(ask)),
+        ("workbench.panel.aichat.view.aichat.chatdata.panel", "{не json"),
+    ])
+    return user
+
+
+def cursor_cfg(tmp: Path, user: Path) -> dict:
+    cfg = make_cfg(tmp)
+    cfg["sources"]["cursor"] = {"enabled": True, "roots": [str(user)], "idle_minutes": 0}
+    return cfg
+
+
+class CursorParseTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.user = tree(self.tmp)
+        self.cfg = cursor_cfg(self.tmp, self.user)
+        self.conn = CursorConnector(self.cfg)
+
+    def records(self):
+        found = []
+        for path in self.conn.files():
+            found.extend(self.conn.parse(path))
+        return {rec.external_id: rec for rec in found}
+
+    def test_agent_ask_and_inline_chats_link_to_project(self):
+        found = self.records()
+        self.assertEqual(set(found), {"comp-1", "comp-inline", "comp-rich", "ask:abc123:ask-1"})
+        agent = found["comp-1"]
+        self.assertEqual(agent.title, "Правка лендинга")
+        self.assertIn("Пользователь: Поправь шапку в nidera", agent.body)
+        self.assertIn("Cursor: Поправил шапку.", agent.body)
+        self.assertNotIn("empty", agent.body)
+        self.assertEqual(agent.updated_at, to_iso(1700003600))
+        self.assertEqual(agent.started_at, to_iso(1700000000))
+        self.assertEqual(project_key(agent.project), ("nidera", "nidera"))
+        self.assertEqual(project_key(agent.project)[0], project_key("acme/nidera")[0])
+        self.assertEqual(project_key(found["ask:abc123:ask-1"].project)[0], "nidera")
+        self.assertIn("Какой цвет кнопки?", found["ask:abc123:ask-1"].body)
+        self.assertEqual(found["comp-inline"].title, "Привет из старого формата")
+        self.assertIn("Из richText", found["comp-rich"].body)
+        self.assertIn("чат", self.conn.detect())
+
+    def test_parse_does_not_modify_the_database(self):
+        path = self.user / "globalStorage" / "state.vscdb"
+        before = path.read_bytes()
+        names = sorted(p.name for p in path.parent.iterdir())
+        self.conn.parse(path)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in path.parent.iterdir()), names)
+
+    def test_unknown_schema_is_skipped(self):
+        path = self.tmp / "odd.vscdb"
+        conn = sqlite3.connect(path)
+        conn.execute("CREATE TABLE other (id INTEGER)")
+        conn.execute("CREATE TABLE cursorDiskKV (id INTEGER)")  # нет колонок key/value
+        conn.commit()
+        conn.close()
+        self.assertEqual(CursorConnector(self.cfg).parse(path), [])
+
+    def test_locked_database_does_not_crash_sync(self):
+        cfg = self.cfg
+        brain = db.connect(cfg["db_path"])
+        path = self.user / "globalStorage" / "state.vscdb"
+        holder = sqlite3.connect(path)
+        holder.execute("BEGIN EXCLUSIVE")
+        try:
+            totals = sync_mod.sync(cfg, brain, only="cursor", log=lambda *_: None)["cursor"]
+        finally:
+            holder.rollback()
+            holder.close()
+        self.assertGreaterEqual(totals["errors"], 0)
+        self.assertLessEqual(totals["errors"], 2)
+
+
+class CursorSyncTests(unittest.TestCase):
+    def test_incremental_reread_only_when_the_file_changes(self):
+        tmp = Path(tempfile.mkdtemp())
+        user = tree(tmp)
+        cfg = cursor_cfg(tmp, user)
+        conn = db.connect(cfg["db_path"])
+        quiet = lambda *_: None  # noqa: E731
+        first = sync_mod.sync(cfg, conn, only="cursor", log=quiet)["cursor"]
+        self.assertEqual((first["new"], first["errors"]), (4, 0))
+        again = sync_mod.sync(cfg, conn, only="cursor", log=quiet)["cursor"]
+        self.assertEqual((again["new"], again["changed"], again["errors"]), (0, 0, 0))
+        path = user / "globalStorage" / "state.vscdb"
+        raw = sqlite3.connect(path)
+        raw.execute("UPDATE cursorDiskKV SET value = ? WHERE key = ?",
+                    (json.dumps({"type": 2, "text": "Поправил шапку и подвал."}), f"bubbleId:{CID}:a"))
+        raw.commit()
+        raw.close()
+        # Размер страницы SQLite может не измениться, а mtime — остаться в той же секунде.
+        stamped = path.stat().st_mtime - 30
+        os.utime(path, (stamped, stamped))
+        third = sync_mod.sync(cfg, conn, only="cursor", log=quiet)["cursor"]
+        self.assertEqual(third["errors"], 0)
+        self.assertGreaterEqual(third["changed"], 1)
+        body = conn.execute("SELECT body FROM records WHERE external_id = ?", (CID,)).fetchone()[0]
+        self.assertIn("подвал", body)
+
+
+if __name__ == "__main__":
+    unittest.main()

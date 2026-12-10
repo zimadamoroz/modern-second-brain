@@ -1,6 +1,6 @@
 """MCP-сервер второго мозга: JSON-RPC поверх stdin/stdout, без внешних зависимостей.
 
-Подключается к Claude Code, Claude Desktop и Codex как локальный (stdio) сервер.
+Подключается к Claude Code, Claude Desktop, Codex и Cursor как локальный (stdio) сервер.
 """
 from __future__ import annotations
 

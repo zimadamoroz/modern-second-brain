@@ -1,6 +1,6 @@
 #!/bin/sh
 # Установка второго мозга одной командой:
-#   curl -fsSL https://raw.githubusercontent.com/vladilenm/modern-second-brain/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/zimadamoroz/modern-second-brain/main/install.sh | sh
 # Повторный запуск обновляет код; данные (data/, config.json, inbox/) не трогаются.
 # В конце собирает значок BrainBar и открывает в браузере экран «Настройка».
 # BRAIN_HOME — куда ставить (~/brain), BRAIN_REF — ветка (main), BRAIN_NO_SETUP=1 — без значка и браузера.
@@ -8,7 +8,7 @@ set -eu
 
 main() {
 
-    REPO="${BRAIN_REPO:-https://github.com/vladilenm/modern-second-brain.git}"
+    REPO="${BRAIN_REPO:-https://github.com/zimadamoroz/modern-second-brain.git}"
     REF="${BRAIN_REF:-main}"
     TARGET="${BRAIN_HOME:-$HOME/brain}"
     BIN_DIR="${BRAIN_BIN_DIR:-$HOME/.local/bin}"

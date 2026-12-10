@@ -15,8 +15,8 @@ export function ready(s: SetupSource): boolean {
   return s.fields.every((f) => (f.kind === "secret" ? !!f.saved : !f.required || filled(f)));
 }
 
-function SourceCard({ source, on, first, onToggle, onSaved }: {
-  source: SetupSource; on: boolean; first: boolean;
+function SourceCard({ source, on, first, onToggle, onSaved, savedLabel }: {
+  source: SetupSource; on: boolean; first: boolean; savedLabel: string;
   onToggle: (on: boolean) => void; onSaved: (source: SetupSource) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -81,7 +81,7 @@ function SourceCard({ source, on, first, onToggle, onSaved }: {
                 <div className="su-field" key={f.key}>
                   <label htmlFor={id}>{f.label}</label>
                   {f.saved && !replace[f.key] ? (
-                    <SavedSecret text="сохранён в связке ключей" onReplace={() => setReplace({ ...replace, [f.key]: true })} />
+                    <SavedSecret text={savedLabel} onReplace={() => setReplace({ ...replace, [f.key]: true })} />
                   ) : (
                     <input id={id} className="su-inp mono" type="password" autoComplete="off" value={secrets[f.key] ?? ""}
                       onChange={(e) => setSecrets({ ...secrets, [f.key]: e.target.value })} />
@@ -115,18 +115,18 @@ function SourceCard({ source, on, first, onToggle, onSaved }: {
   );
 }
 
-export function SourcesStep({ sources, on, first, onToggle, onSaved }: {
-  sources: SetupSource[]; on: Record<string, boolean>; first: boolean;
+export function SourcesStep({ sources, on, first, onToggle, onSaved, savedLabel = "сохранён в связке ключей" }: {
+  sources: SetupSource[]; on: Record<string, boolean>; first: boolean; savedLabel?: string;
   onToggle: (name: string, on: boolean) => void; onSaved: (source: SetupSource) => void;
 }) {
   const count = sources.filter((s) => on[s.source] && ready(s)).length;
   return (
     <SetupStep n={2} id="s-src" title="Источники" mark={count > 0 ? "done" : "need"}
-      lead="Откуда собирать историю. Найденное на этом Mac уже отмечено. Выключить источник можно в любой момент — собранные записи останутся.">
+      lead="Откуда собирать историю. Найденное на этом компьютере уже отмечено. Выключить источник можно в любой момент — собранные записи останутся.">
       <p className="su-count hint">{count ? `${count} ${plural(count, ["источник включён", "источника включено", "источников включено"])}` : "Пока ничего не включено"}</p>
       <div className="su-srcs">
         {sources.map((s) => (
-          <SourceCard key={s.source} source={s} on={!!on[s.source]} first={first}
+          <SourceCard key={s.source} source={s} on={!!on[s.source]} first={first} savedLabel={savedLabel}
             onToggle={(next) => onToggle(s.source, next)} onSaved={onSaved} />
         ))}
       </div>
