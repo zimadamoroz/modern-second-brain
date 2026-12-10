@@ -1,8 +1,15 @@
 name: tests
 
+# push и pull_request на одной ветке ставили в очередь два macos-latest.
+# Раннеров мало: второй прогон GitHub снимал, не выдав машину.
 on:
-  push:
   pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
