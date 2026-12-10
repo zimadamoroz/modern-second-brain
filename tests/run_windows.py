@@ -6,8 +6,15 @@
 """
 from __future__ import annotations
 
+import signal
 import subprocess
 import sys
+
+# Раннер присылает CTRL_C в группу процесса, когда тест открывает сокет или
+# запускает программу. Без этого unittest падает на KeyboardInterrupt.
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+if hasattr(signal, "SIGBREAK"):
+    signal.signal(signal.SIGBREAK, signal.SIG_IGN)
 
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
 _Popen = subprocess.Popen
