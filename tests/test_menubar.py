@@ -2,6 +2,7 @@
 import datetime
 import json
 import os
+import plistlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -17,10 +18,14 @@ class MenubarTests(unittest.TestCase):
         cls.temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.temp.cleanup)
         cls.tmp = Path(cls.temp.name)
-        source = Path(__file__).resolve().parents[1] / "menubar"
+        root = Path(__file__).resolve().parents[1]
+        source = root / "menubar"
         bundle = cls.tmp / "BrainBar.app" / "Contents"
         (bundle / "MacOS").mkdir(parents=True)
-        shutil.copyfile(source / "Info.plist", bundle / "Info.plist")
+        info = plistlib.loads((source / "Info.plist").read_bytes())
+        # Сборка без build.sh не вписывает BrainDir, и значок ищет ~/brain/bin/brain, которого на CI нет.
+        info["BrainDir"] = str(root)
+        (bundle / "Info.plist").write_bytes(plistlib.dumps(info))
         cls.binary = bundle / "MacOS" / "BrainBar"
         subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-parse-as-library",
                         "-module-cache-path", str(cls.tmp / "cache"), "-o", str(cls.binary),
@@ -44,7 +49,8 @@ class MenubarTests(unittest.TestCase):
         path = self.tmp / "status.json"
         path.write_text(json.dumps(self.status if state is None else state))
         result = subprocess.run([str(self.binary), "--dump", "--status", str(path)],
-                                env={**os.environ, "BRAIN_CONFIG": str(self.config_path), "BRAIN_LLM_API_KEY": ""},
+                                env={**os.environ, "BRAIN_CONFIG": str(self.config_path), "BRAIN_LLM_API_KEY": "",
+                                     "BRAIN_SECURITY": "/usr/bin/false"},
                                 check=True, capture_output=True, text=True, timeout=15)
         self.assertIn("значок:", result.stdout, "AppKit не запустился: тесту нужен доступ к сессии macOS")
         return result.stdout

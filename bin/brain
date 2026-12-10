@@ -12,4 +12,13 @@ done
 DIR="$(cd "$(dirname "$SELF")/.." && pwd)"
 # Не `python3 -m brain.cli`: он ставит текущую папку первой в sys.path, и запуск из папки с другой копией
 # проекта взял бы её код и её config.json. Папка этой установки идёт раньше текущей.
-exec /usr/bin/python3 -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from brain.cli import main; sys.exit(main())' "$DIR" "$@"
+# На Mac с Command Line Tools это /usr/bin/python3. Если его нет (чистый раннер CI) — python3 из PATH.
+if [ -x /usr/bin/python3 ]; then
+    PYTHON=/usr/bin/python3
+else
+    PYTHON=$(command -v python3) || {
+        echo "Нужен Python 3.9 или новее." >&2
+        exit 1
+    }
+fi
+exec "$PYTHON" -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from brain.cli import main; sys.exit(main())' "$DIR" "$@"
