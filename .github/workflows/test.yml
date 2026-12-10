@@ -19,7 +19,14 @@ jobs:
           # 3.9 на Ubuntu 26.04 (ubuntu-latest) actions/setup-python уже не ставит.
           # Код остаётся совместим с 3.9; прогон — на 3.12, он есть на всех трёх раннерах.
           python-version: "3.12"
+      # На windows-latest дефолтный pwsh шлёт CTRL_C в группу, когда тест запускает
+      # консольную программу (zstd, bash). Из cmd этого нет.
       - name: unit tests
+        if: runner.os != 'Windows'
+        run: python -m unittest discover -s tests
+      - name: unit tests
+        if: runner.os == 'Windows'
+        shell: cmd
         run: python -m unittest discover -s tests
 
   install-windows:
