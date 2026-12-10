@@ -1745,7 +1745,8 @@ class MCPTests(unittest.TestCase):
         run = lambda *args: subprocess.run([sys.executable, "-m", "brain.cli", *args], env=env, timeout=30,
                                            capture_output=True)
         self.assertTrue(run("recent").stdout.decode().startswith("Что нового за 3 дня: 2 записи, 2 проекта"))
-        self.assertTrue(run("project", "bot").stdout.decode().startswith("Проект club-bot\n"))
+        project = run("project", "bot").stdout.decode().replace("\r\n", "\n")
+        self.assertTrue(project.startswith("Проект club-bot\n"), project)
         self.assertIn("Вебхук бота", run("search", "вебхук", "--project", "bot", "--days", "7").stdout.decode())
         missing = run("project", "нет такого")
         self.assertEqual(missing.returncode, 1)

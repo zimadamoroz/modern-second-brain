@@ -27,6 +27,7 @@ class SetupViewsTests(unittest.TestCase):
         self.path = self.tmp / "config.json"
         # HOME — временная папка: поиск разговоров (~/.claude, ~/.codex) смотрит в неё, а не в настоящий дом.
         env = mock.patch.dict(os.environ, {"BRAIN_CONFIG": str(self.path), "HOME": str(self.tmp),
+                                           "USERPROFILE": str(self.tmp),
                                            "BRAIN_LLM_API_KEY": "", "BRAIN_DB": str(self.tmp / "brain.db")})
         env.start()
         self.addCleanup(env.stop)
