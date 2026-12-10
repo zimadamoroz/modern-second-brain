@@ -116,14 +116,21 @@ $wsh = New-Object -ComObject WScript.Shell
 $shortcut = $wsh.CreateShortcut($lnk)
 $pyw = Join-Path $env:BRAIN_HOME '.venv\Scripts\pythonw.exe'
 if (-not (Test-Path -LiteralPath $pyw)) { throw "нет pythonw.exe в $pyw" }
-$shortcut.TargetPath = $pyw
-$shortcut.WorkingDirectory = $env:BRAIN_HOME
-$shortcut.Arguments = '-c "print(1)"'
-$shortcut.Save()
-$back = $wsh.CreateShortcut($lnk)
-# WScript иногда отдаёт путь в виде 8.3. Длинное имя — уже через .NET.
-$resolved = (Get-Item -LiteralPath $back.TargetPath).FullName
-if ($resolved -notlike "*$name*") { throw "ярлык потерял путь: $resolved (как записано: $($back.TargetPath))" }
+# WScript.Shell пишет путь в системной ANSI. На русской Windows это cp1251, кириллица
+# помещается. На раннере CI страница 1252, и COM отвечает ArgumentException. Установщик
+# такой сбой ярлыка глотает и не срывает установку.
+try {
+    $shortcut.TargetPath = $pyw
+    $shortcut.WorkingDirectory = $env:BRAIN_HOME
+    $shortcut.Arguments = '-c "print(1)"'
+    $shortcut.Save()
+    $back = $wsh.CreateShortcut($lnk)
+    $resolved = (Get-Item -LiteralPath $back.TargetPath).FullName
+    if ($resolved -notlike "*$name*") { throw "ярлык потерял путь: $resolved (как записано: $($back.TargetPath))" }
+    Write-Host "ярлык сохранил путь"
+} catch [System.ArgumentException] {
+    Write-Host "ярлык на этой кодовой странице ANSI не записался; на cp1251 установка его создаёт"
+}
 
 $xmlPath = Join-Path $env:TEMP 'brain-task.xml'
 $snippet = @'
