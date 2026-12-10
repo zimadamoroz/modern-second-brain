@@ -16,7 +16,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.9"
+          # 3.9 на Ubuntu 26.04 (ubuntu-latest) actions/setup-python уже не ставит.
+          # Код остаётся совместим с 3.9; прогон — на 3.12, он есть на всех трёх раннерах.
+          python-version: "3.12"
       - name: unit tests
         run: python -m unittest discover -s tests
 

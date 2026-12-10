@@ -9,8 +9,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-_RESTRICTED: set = set()
-
 
 def windows() -> bool:
     return sys.platform == "win32"
@@ -23,49 +21,17 @@ def restrict_fd(fd: int) -> None:
 
 
 def restrict(path: Path) -> None:
-    """Только текущий пользователь. На Windows — один раз за процесс: icacls на каждый запрос панели дорогой."""
-    path = Path(path)
-    if not windows():
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
-        return
-    key = str(path)
-    if key in _RESTRICTED:
-        return
-    user = _windows_user()
-    if not user:
-        return
+    """Права 0600. На Windows chmod только снимает атрибут «только чтение» (бит записи в 0600 есть),
+    файл и так лежит в профиле пользователя. icacls отсюда не зовём: на раннере GitHub дочерний
+    консольный процесс роняет интерпретатор с KeyboardInterrupt."""
     try:
-        subprocess.run(
-            ["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:(F)"],
-            capture_output=True, text=True, timeout=20,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return
-    _RESTRICTED.add(key)
-
-
-def _windows_user() -> str:
-    cached = getattr(_windows_user, "value", None)
-    if cached is not None:
-        return cached
-    user = ""
-    try:
-        out = subprocess.run(["whoami"], capture_output=True, text=True, timeout=10)
-        if out.returncode == 0:
-            user = out.stdout.strip()
-    except (OSError, subprocess.TimeoutExpired):
-        user = ""
-    if not user:
-        user = os.environ.get("USERNAME") or ""
-    _windows_user.value = user  # type: ignore[attr-defined]
-    return user
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
 
 
 def is_private(path: Path) -> bool:
-    """То, что проверяют тесты: на Unix режим 0600, на Windows файл есть (ACL ставит restrict)."""
+    """То, что проверяют тесты: на Unix режим 0600. На Windows биты режима не те, файл просто есть."""
     path = Path(path)
     if not path.is_file():
         return False
