@@ -180,7 +180,7 @@ class InstallPs1Tests(unittest.TestCase):
         self.assertNotIn(b"-Encoding ascii", raw)
         text = raw.decode("utf-8")
         self.assertTrue(text.startswith("# Установка"))
-        self.assertIn('encoding="utf-8"', text)
+        self.assertIn("encoding='utf-8'", text)
         self.assertIn("zimadamoroz/modern-second-brain", text)
         self.assertIn("BRAIN_HOME", text)
         self.assertIn("BRAIN_NO_SETUP", text)

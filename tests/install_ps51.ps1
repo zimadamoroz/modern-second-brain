@@ -46,7 +46,7 @@ cmd.exe /c 'chcp 866>nul'
 $realFile = [System.IO.Path]::GetTempFileName()
 $probe = @'
 import sys
-open(sys.argv[1], "w", encoding="utf-8").write(sys.executable)
+open(sys.argv[1], 'w', encoding='utf-8').write(sys.executable)
 '@
 & python -c $probe $realFile
 if ($LASTEXITCODE -ne 0) { throw 'python не записал sys.executable в файл' }
@@ -132,7 +132,7 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from brain.autostart import render_task_xml
 xml = render_task_xml(Path(sys.argv[1]))
-open(sys.argv[2], "w", encoding="utf-8").write(xml)
+open(sys.argv[2], 'w', encoding='utf-8').write(xml)
 '@
 $installed = Join-Path $env:BRAIN_HOME '.venv\Scripts\python.exe'
 & $installed -c $snippet $env:BRAIN_HOME $xmlPath

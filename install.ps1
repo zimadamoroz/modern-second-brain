@@ -194,12 +194,13 @@ function Find-BrainPython {
     # Нельзя читать sys.executable из stdout. На русской Windows Python в пайпе пишет cp1251,
     # а PowerShell 5.1 читает OEM (cp866): «Алексей» превращается в «└ыхъёхщ».
     # Интерпретатор сам пишет путь в файл UTF-8, аргумент пути приходит как Unicode.
+    # Только одинарные кавычки: PowerShell 5.1, передавая аргумент python.exe, съедает двойные.
     $probe = @'
 import sys
 dest = sys.argv[1]
 ok = sys.version_info[:2] >= (3, 9)
-with open(dest, "w", encoding="utf-8") as fh:
-    fh.write(sys.executable if ok else "")
+with open(dest, 'w', encoding='utf-8') as fh:
+    fh.write(sys.executable if ok else '')
 raise SystemExit(0 if ok else 1)
 '@
     $tries = @(
