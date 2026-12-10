@@ -119,6 +119,7 @@ def compress(path: Path) -> Path:
     except RuntimeError:
         raise unittest.SkipTest("нет zstd")
     subprocess.run([zstd, "-q", "--rm", str(path)], check=True)
+    path.unlink(missing_ok=True)  # Windows-сборка zstd иногда оставляет исходник
     return path.with_name(path.name + ".zst")
 
 

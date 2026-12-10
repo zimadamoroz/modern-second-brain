@@ -27,6 +27,9 @@ jobs:
       - name: unit tests
         if: runner.os == 'Windows'
         shell: cmd
+        env:
+          PYTHONUTF8: "1"
+          PYTHONIOENCODING: utf-8
         run: python tests/run_windows.py
 
   install-windows:

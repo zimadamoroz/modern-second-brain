@@ -20,12 +20,13 @@ _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
 _Popen = subprocess.Popen
 
 
-def Popen(*args, **kwargs):  # noqa: N802
-    kwargs["creationflags"] = kwargs.get("creationflags", 0) | _NO_WINDOW
-    return _Popen(*args, **kwargs)
+class Popen(_Popen):  # noqa: N801 — подмена класса, asyncio от него наследуется
+    def __init__(self, *args, **kwargs):
+        kwargs["creationflags"] = int(kwargs.get("creationflags") or 0) | _NO_WINDOW
+        super().__init__(*args, **kwargs)
 
 
-subprocess.Popen = Popen  # type: ignore[misc]
+subprocess.Popen = Popen
 
 import unittest  # noqa: E402
 
