@@ -174,8 +174,13 @@ class LauncherTests(unittest.TestCase):
 
 class InstallPs1Tests(unittest.TestCase):
     def test_script_is_a_noninteractive_one_liner_for_this_fork(self):
-        text = (ROOT / "install.ps1").read_text(encoding="utf-8-sig")
+        raw = (ROOT / "install.ps1").read_bytes()
+        # BOM становится первым токеном irm|iex в Windows PowerShell 5.1: «﻿#» — не комментарий.
+        self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))
+        self.assertNotIn(b"-Encoding ascii", raw)
+        text = raw.decode("utf-8")
         self.assertTrue(text.startswith("# Установка"))
+        self.assertIn('encoding="utf-8"', text)
         self.assertIn("zimadamoroz/modern-second-brain", text)
         self.assertIn("BRAIN_HOME", text)
         self.assertIn("BRAIN_NO_SETUP", text)

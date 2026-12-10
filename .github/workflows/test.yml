@@ -47,16 +47,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: non-interactive install
-        shell: pwsh
-        run: |
-          git checkout -B ci-install-smoke
-          $env:BRAIN_NO_SETUP = "1"
-          $env:BRAIN_REPO = (Get-Location).Path
-          $env:BRAIN_REF = "ci-install-smoke"
-          $env:BRAIN_HOME = Join-Path $env:TEMP "brain-home"
-          $env:BRAIN_BIN_DIR = Join-Path $env:TEMP "brain-bin"
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
-          if ($LASTEXITCODE -ne 0) { throw "install.ps1 завершился с кодом $LASTEXITCODE" }
-          & (Join-Path $env:BRAIN_BIN_DIR "brain.cmd") --help
-          if ($LASTEXITCODE -ne 0) { throw "brain --help завершился с кодом $LASTEXITCODE" }
+      # powershell.exe — это 5.1, не pwsh. Сценарий сам делает iex текста install.ps1,
+      # chcp 866 и BRAIN_HOME с кириллицей и пробелом.
+      - name: iex install, code page 866, non-ASCII home
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\install_ps51.ps1 }
