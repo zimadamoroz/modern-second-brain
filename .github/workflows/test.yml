@@ -27,7 +27,7 @@ jobs:
       - name: unit tests
         if: runner.os == 'Windows'
         shell: cmd
-        run: python -m unittest discover -s tests
+        run: python tests/run_windows.py
 
   install-windows:
     name: install.ps1
