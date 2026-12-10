@@ -48,7 +48,8 @@ jobs:
         with:
           python-version: "3.11"
       # powershell.exe — это 5.1, не pwsh. Сценарий сам делает iex текста install.ps1,
-      # chcp 866 и BRAIN_HOME с кириллицей и пробелом.
+      # chcp 866 и BRAIN_HOME с кириллицей и пробелом. cmd, чтобы обёртка shell: powershell
+      # не склеила команду со своей скобкой.
       - name: iex install, code page 866, non-ASCII home
-        shell: powershell
-        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\install_ps51.ps1 }
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\install_ps51.ps1
