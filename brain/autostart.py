@@ -1,13 +1,15 @@
 """Фоновая синхронизация: brain sync каждые 15 минут.
 
-macOS — агент launchd. Plist собирается здесь с путями этой установки, поэтому в репозитории нет файла
-с чужими путями. Для другой ОС нужны те же enable / disable / enabled / status.
+macOS — агент launchd. Windows — задача планировщика текущего пользователя (без прав администратора
+и без окна консоли). Plist и XML собираются здесь с путями этой установки, поэтому в репозитории нет
+файла с чужими путями. Для обеих ОС одни и те же enable / disable / enabled / status / kick_command.
 """
 from __future__ import annotations
 
 import os
 import plistlib
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Optional
@@ -21,10 +23,37 @@ AGENTS = Path.home() / "Library" / "LaunchAgents"
 BOOTSTRAP_TRIES = 3
 RETRY_DELAY = 1.0  # секунд между попытками; тесты ставят 0
 LOG = Path.home() / "Library" / "Logs" / "brain-sync.log"
+# "" — по ОС. Тесты ставят launchd или schtasks, не трогая настоящий планировщик.
+BACKEND = ""
+
+
+def backend() -> str:
+    if BACKEND in ("launchd", "schtasks"):
+        return BACKEND
+    # Подменённый LAUNCHCTL — тесты plist, даже если их когда-нибудь запустят не на macOS.
+    if sys.platform == "win32" and LAUNCHCTL == "/bin/launchctl":
+        return "schtasks"
+    return "launchd"
+
+
+def _uid() -> int:
+    getuid = getattr(os, "getuid", None)
+    return int(getuid()) if getuid else 0
 
 
 def plist_path(label: str = LABEL) -> Path:
     return Path(AGENTS) / f"{label}.plist"
+
+
+def _task_dir() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    return Path(base) / "brain"
+
+
+def log_file() -> Path:
+    if backend() == "schtasks":
+        return _task_dir() / "brain-sync.log"
+    return Path(LOG)
 
 
 def render(root: Path = config.ROOT, log: Optional[Path] = None) -> bytes:
@@ -43,6 +72,77 @@ def render(root: Path = config.ROOT, log: Optional[Path] = None) -> bytes:
     })
 
 
+def _xml(text: str) -> str:
+    return (text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;"))
+
+
+def render_task_xml(root: Path = config.ROOT, log: Optional[Path] = None) -> str:
+    """Задача текущего пользователя: каждые 15 минут, без окна, второй запуск не стартует, пока идёт первый.
+
+    StartWhenAvailable — пропущенное за время сна выполнится при пробуждении, как launchd.
+    LeastPrivilege — без повышения прав. pythonw и win_launch.py не создают консоль.
+    """
+    from .platform import python_executable
+
+    root = Path(root)
+    log_path = Path(log or log_file())
+    command = python_executable(windowed=True)
+    script = root / "bin" / "win_launch.py"
+    arguments = subprocess.list2cmdline([str(script), str(root), str(log_path), "sync"])
+    return f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Второй мозг: синхронизация каждые 15 минут</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2020-01-01T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay>
+        <DaysInterval>1</DaysInterval>
+      </ScheduleByDay>
+      <Repetition>
+        <Interval>PT15M</Interval>
+        <Duration>P1D</Duration>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Hidden>true</Hidden>
+    <ExecutionTimeLimit>PT12H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions>
+    <Exec>
+      <Command>{_xml(command)}</Command>
+      <Arguments>{_xml(arguments)}</Arguments>
+      <WorkingDirectory>{_xml(str(root))}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"""
+
+
+def kick_command() -> list:
+    """Та же задача, что включает автозапуск: планировщик не запустит вторую копию."""
+    if backend() == "schtasks":
+        return ["schtasks", "/Run", "/TN", LABEL]
+    return [LAUNCHCTL, "kickstart", f"gui/{_uid()}/{LABEL}"]
+
+
 def _launchctl(*args: str) -> subprocess.CompletedProcess:
     try:
         return subprocess.run([LAUNCHCTL, *args], capture_output=True, text=True, timeout=20)
@@ -50,8 +150,15 @@ def _launchctl(*args: str) -> subprocess.CompletedProcess:
         raise RuntimeError(f"launchctl недоступен ({exc})") from None
 
 
+def _schtasks(*args: str) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(["schtasks", *args], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"планировщик заданий недоступен ({exc})") from None
+
+
 def _domain() -> str:
-    return f"gui/{os.getuid()}"
+    return f"gui/{_uid()}"
 
 
 def _unload(label: str) -> None:
@@ -61,12 +168,29 @@ def _unload(label: str) -> None:
 
 
 def _log_text() -> str:
+    path = str(log_file())
     home = str(Path.home())
-    path = str(LOG)
+    if os.name == "nt":
+        if path.casefold().startswith(home.casefold()):
+            return "~" + path[len(home):]
+        return path
     return "~" + path[len(home):] if path.startswith(home) else path
 
 
-def enable(root: Path = config.ROOT) -> str:
+def _enable_windows(root: Path) -> str:
+    folder = _task_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    log_file().parent.mkdir(parents=True, exist_ok=True)
+    xml_path = folder / f"{LABEL}.xml"
+    xml_path.write_bytes(render_task_xml(root).encode("utf-16"))
+    out = _schtasks("/Create", "/TN", LABEL, "/XML", str(xml_path), "/F")
+    if out.returncode != 0:
+        reason = (out.stderr or out.stdout).strip() or f"код {out.returncode}"
+        raise RuntimeError(f"{reason}; попробуй позже: brain autostart on")
+    return f"синхронизация каждые 15 минут, журнал: {_log_text()}"
+
+
+def _enable_launchd(root: Path) -> str:
     path = plist_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     Path(LOG).parent.mkdir(parents=True, exist_ok=True)
@@ -88,12 +212,45 @@ def enable(root: Path = config.ROOT) -> str:
     return f"синхронизация каждые 15 минут, журнал: {_log_text()}"
 
 
+def enable(root: Path = config.ROOT) -> str:
+    if backend() == "schtasks":
+        return _enable_windows(root)
+    return _enable_launchd(root)
+
+
+def _disable_windows() -> None:
+    _schtasks("/Delete", "/TN", LABEL, "/F")  # нет задачи — тоже нормально
+    xml_path = _task_dir() / f"{LABEL}.xml"
+    if xml_path.exists():
+        xml_path.unlink()
+
+
 def disable() -> str:
-    _unload(LABEL)
+    if backend() == "schtasks":
+        _disable_windows()
+    else:
+        _unload(LABEL)
     return "автозапуск выключен"
 
 
+def _enabled_windows() -> bool:
+    out = _schtasks("/Query", "/TN", LABEL, "/FO", "LIST")
+    if out.returncode != 0:
+        return False
+    text = out.stdout or ""
+    # Отключённая задача всё равно находится запросом. Русская и английская Windows.
+    for line in text.splitlines():
+        if ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        if key.strip().lower() in ("status", "состояние") and value.strip().lower() in ("disabled", "отключено"):
+            return False
+    return True
+
+
 def enabled() -> bool:
+    if backend() == "schtasks":
+        return _enabled_windows()
     return _launchctl("print", f"{_domain()}/{LABEL}").returncode == 0
 
 

@@ -1,0 +1,43 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - name: unit tests
+        run: python -m unittest discover -s tests
+
+  install-windows:
+    name: install.ps1
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: non-interactive install
+        shell: pwsh
+        run: |
+          git checkout -B ci-install-smoke
+          $env:BRAIN_NO_SETUP = "1"
+          $env:BRAIN_REPO = (Get-Location).Path
+          $env:BRAIN_REF = "ci-install-smoke"
+          $env:BRAIN_HOME = Join-Path $env:TEMP "brain-home"
+          $env:BRAIN_BIN_DIR = Join-Path $env:TEMP "brain-bin"
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+          if ($LASTEXITCODE -ne 0) { throw "install.ps1 завершился с кодом $LASTEXITCODE" }
+          & (Join-Path $env:BRAIN_BIN_DIR "brain.cmd") --help
+          if ($LASTEXITCODE -ne 0) { throw "brain --help завершился с кодом $LASTEXITCODE" }

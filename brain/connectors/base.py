@@ -11,12 +11,14 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Iterator, List, Optional, Tuple
 
 MAX_MESSAGE_CHARS = 20000
 # launchd не передаёт PATH Homebrew, поэтому zstd ищем и там.
+# На Windows zstd часто лежит рядом с Git, а не в PATH планировщика.
 ZSTD_FALLBACKS = ("/opt/homebrew/bin/zstd", "/usr/local/bin/zstd")
 
 
@@ -152,10 +154,25 @@ class ApiConnector(Connector):
         raise NotImplementedError
 
 
+def _zstd_candidates() -> List[str]:
+    extra = list(ZSTD_FALLBACKS)
+    if os.name == "nt":
+        program = os.environ.get("ProgramFiles", r"C:\Program Files")
+        extra.append(os.path.join(program, "Git", "usr", "bin", "zstd.exe"))
+        extra.append(os.path.join(program, "zstd", "zstd.exe"))
+    return extra
+
+
 def zstd_path() -> str:
-    path = shutil.which("zstd") or next((p for p in ZSTD_FALLBACKS if os.path.exists(p)), None)
+    path = shutil.which("zstd") or next((p for p in _zstd_candidates() if os.path.exists(p)), None)
     if not path:
-        raise RuntimeError("не найден zstd — поставь его: brew install zstd")
+        if sys.platform == "win32":
+            hint = "поставь zstd (winget install Facebook.Zstd) или Git for Windows"
+        elif sys.platform == "darwin":
+            hint = "поставь его: brew install zstd"
+        else:
+            hint = "поставь пакет zstd"
+        raise RuntimeError(f"не найден zstd — {hint}")
     return path
 
 
@@ -214,5 +231,14 @@ def render_dialog(turns: List[tuple]) -> str:
 def home_relative(path: Optional[str]) -> Optional[str]:
     if not path:
         return path
+    text = str(path)
     home = str(Path.home())
-    return "~" + path[len(home):] if path.startswith(home) else path
+    if os.name == "nt":
+        norm = text.replace("/", "\\")
+        home_n = home.replace("/", "\\")
+        if norm.casefold().startswith(home_n.casefold()):
+            return "~" + norm[len(home_n):].replace("\\", "/")
+        return text.replace("\\", "/")
+    if text.startswith(home):
+        return "~" + text[len(home):]
+    return text

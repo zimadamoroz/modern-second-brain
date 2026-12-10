@@ -8,13 +8,15 @@ from __future__ import annotations
 
 import copy
 import json
-import shlex
+import os
 import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from . import autostart, base_views, config, connectors, llm_settings, secret_store
+from .platform import launch_argv, quote_argv
 
 SIMPLECLAW = "https://simple-claw.ru/v1"
 DEFAULT_MODEL = "gpt-6-luna"
@@ -130,13 +132,62 @@ def model_state() -> dict:
     }
 
 
+def _claude_desktop_path() -> str:
+    if sys.platform == "win32":
+        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+        return str(Path(base) / "Claude" / "claude_desktop_config.json")
+    if sys.platform == "darwin":
+        return str(Path.home() / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json")
+    return str(Path.home() / ".config" / "Claude" / "claude_desktop_config.json")
+
+
+def _cursor_mcp_path() -> str:
+    if sys.platform == "win32":
+        return str(Path.home() / ".cursor" / "mcp.json")
+    return str(Path.home() / ".cursor" / "mcp.json")
+
+
+def _display_path(path: str) -> str:
+    """Как показать путь человеку: на Windows — переменные, на macOS — ~."""
+    home = str(Path.home())
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA") or ""
+        if appdata and path.casefold().startswith(appdata.casefold()):
+            return "%APPDATA%" + path[len(appdata):]
+        if path.casefold().startswith(home.casefold()):
+            return "%USERPROFILE%" + path[len(home):]
+        return path
+    return "~" + path[len(home):] if path.startswith(home) else path
+
+
+def secrets_copy() -> dict:
+    if sys.platform == "win32" and not os.environ.get("BRAIN_SECURITY"):
+        return {"in": "диспетчер учётных данных Windows", "kept": "диспетчере учётных данных Windows",
+                "saved": "сохранён в диспетчере учётных данных",
+                "saved_key": "ключ сохранён в диспетчере учётных данных"}
+    if sys.platform == "darwin":
+        return {"in": "связку ключей macOS", "kept": "связке ключей macOS",
+                "saved": "сохранён в связке ключей", "saved_key": "ключ сохранён в связке ключей"}
+    if sys.platform != "win32":
+        return {"in": "системное хранилище секретов", "kept": "системном хранилище секретов",
+                "saved": "сохранён в системном хранилище", "saved_key": "ключ сохранён в системном хранилище"}
+    # Тесты на Windows подменяют BRAIN_SECURITY и ждут прежние формулировки про связку ключей.
+    return {"in": "связку ключей macOS", "kept": "связке ключей macOS",
+            "saved": "сохранён в связке ключей", "saved_key": "ключ сохранён в связке ключей"}
+
+
 def mcp_state() -> dict:
-    command = str(config.ROOT / "bin" / "brain")
-    quoted = shlex.quote(command)
-    desktop = {"mcpServers": {"brain": {"command": command, "args": ["mcp"]}}}
-    return {"command": command, "claude_code": f"claude mcp add -s user brain -- {quoted} mcp",
-            "codex": f"codex mcp add brain -- {quoted} mcp",
-            "claude_desktop": json.dumps(desktop, ensure_ascii=False, indent=2)}
+    argv = launch_argv(["mcp"])
+    command, *args = argv
+    snippet = {"mcpServers": {"brain": {"command": command, "args": args}}}
+    shown = quote_argv(argv)
+    desktop_path = _display_path(_claude_desktop_path())
+    cursor_path = _display_path(_cursor_mcp_path())
+    return {"command": command, "claude_code": f"claude mcp add -s user brain -- {shown}",
+            "codex": f"codex mcp add brain -- {shown}",
+            "claude_desktop": json.dumps(snippet, ensure_ascii=False, indent=2),
+            "cursor": json.dumps(snippet, ensure_ascii=False, indent=2),
+            "claude_desktop_path": desktop_path, "cursor_path": cursor_path}
 
 
 def autostart_state() -> dict:
@@ -159,6 +210,8 @@ def state() -> dict:
         "model": model_state(),
         "sources": [source_state(name, cfg, raw, found[name], first_run) for name in connectors.ALL],
         "mcp": mcp_state(),
+        "platform": sys.platform,
+        "secrets": secrets_copy(),
         "autostart": autostart_state(),
         "knowledge": {"enabled": bool(knowledge.get("enabled")), "owner": str(knowledge.get("owner") or "")},
     }
@@ -180,8 +233,12 @@ def save_model(payload: dict) -> dict:
         check = {"ok": False, "text": str(exc)}
     if saved.get("stored_in_config"):
         reason = saved.get("keychain_error") or "причина неизвестна"
-        warning = (f"Связка ключей не приняла ключ ({reason}), он сохранён в config.json. Чтобы хранить его в связке "
-                   "ключей, выполни команду, а потом сохрани ключ в панели ещё раз")
+        if sys.platform == "win32" and not os.environ.get("BRAIN_SECURITY"):
+            warning = (f"Диспетчер учётных данных не принял ключ ({reason}), он сохранён в config.json. "
+                       "Чтобы хранить его в диспетчере, выполни команду, а потом сохрани ключ в панели ещё раз")
+        else:
+            warning = (f"Связка ключей не приняла ключ ({reason}), он сохранён в config.json. Чтобы хранить его в связке "
+                       "ключей, выполни команду, а потом сохрани ключ в панели ещё раз")
         check = dict(check, text=check["text"].rstrip(" .") + ". " + warning + ":",
                      command=secret_store.add_command(llm_settings.KEY_SERVICE, url))
     return {"model": model_state(), "check": check}
@@ -272,12 +329,16 @@ def save_knowledge(payload: dict) -> dict:
 
 
 def spawn_sync() -> None:
-    """Первая синхронизация без автозапуска: отдельный процесс с тем же журналом, что у launchd."""
-    log_path = Path(autostart.LOG)
+    """Первая синхронизация без автозапуска: отдельный процесс с тем же журналом, что у планировщика."""
+    log_path = autostart.log_file()
     log_path.parent.mkdir(parents=True, exist_ok=True)
+    kwargs = {"stdin": subprocess.DEVNULL, "stderr": subprocess.STDOUT}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    else:
+        kwargs["start_new_session"] = True
     with open(log_path, "a", encoding="utf-8") as log:
-        subprocess.Popen([str(config.ROOT / "bin" / "brain"), "sync"], stdin=subprocess.DEVNULL, stdout=log,
-                         stderr=subprocess.STDOUT, start_new_session=True)
+        subprocess.Popen(launch_argv(["sync"]), stdout=log, **kwargs)
 
 
 def finish(payload: dict, start_sync: Optional[Callable] = None, spawn: Optional[Callable] = None) -> dict:

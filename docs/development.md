@@ -2,8 +2,8 @@
 
 Как устроен второй мозг, как добавить источник и как проверять изменения. Для участника — [README](../README.md),
 про каждый источник — [sources.md](sources.md).
-Только стандартный Python 3.9 (`/usr/bin/python3`), без внешних зависимостей. Из программ — `gh` для GitHub
-и `zstd` для сжатых сессий Codex.
+Только стандартный Python 3.9 (на Mac — `/usr/bin/python3`, на Windows — Python с python.org), без внешних
+зависимостей. Из программ — `gh` для GitHub и `zstd` для сжатых сессий Codex.
 
 ## Команды
 
@@ -39,6 +39,7 @@ brain mcp                  # MCP-сервер (его запускает Claude 
 brain/connectors/   источники: каждый отвечает «что нового с прошлого раза»
   claude_code.py    ~/.claude/projects/*/*.jsonl (без subagents и служебных сообщений)
   codex.py          ~/.codex/sessions/**/rollout-*.jsonl и сжатые .jsonl.zst (только разговоры с человеком)
+  cursor.py         чаты Cursor из state.vscdb (только чтение): агент и вопросы, с папкой воркспейса
   kimi.py           Kimi Code / CLI и встроенная история Kimi Desktop (только основные разговоры)
   chatgpt_export.py архивы экспорта ChatGPT из папки inbox/
   github.py         GitHub через gh: PR и issues с участием пользователя, коммиты по месяцам, README
@@ -47,10 +48,12 @@ brain/connectors/   источники: каждый отвечает «что �
   notion.py         страницы, вложенные заметки и записи баз через REST API Notion
   youtube.py        видео своих каналов: статистика и комментарии через YouTube Data API
   telegram.py       посты своих публичных каналов со страницы t.me/s/<канал>
-brain/secret_store.py пароли, токены и ключи (модели и источников) в связке ключей macOS, запись через stdin
-brain/autostart.py  фоновая синхронизация: агент launchd local.brain.sync с путями этой установки
-brain/setup_views.py экран «Настройка»: модель, источники с проверкой, автозапуск, слой знаний
-install.sh          установка и обновление одной командой; в конце — значок и настройка в браузере
+brain/secret_store.py пароли, токены и ключи: связка ключей macOS или диспетчер учётных данных Windows
+brain/autostart.py  фоновая синхронизация: launchd на macOS, планировщик заданий на Windows
+brain/platform.py   пути запуска, браузер и права на файл — различия ОС
+brain/setup_views.py экран «Настройка»: модель, источники с проверкой, автозапуск, слой знаний, MCP для Cursor
+install.sh          установка на macOS одной командой; в конце — значок и настройка в браузере
+install.ps1         то же на Windows: venv, brain в PATH, ярлыки, без прав администратора
 brain/sync.py       прогон коннекторов по расписанию: файл перечитывается, только если изменился
                     и в нём 30 минут тишины; API-источник — с сохранённого курсора
 brain/db.py         SQLite: records + полнотекстовый индекс FTS5 (trigram)
@@ -171,9 +174,12 @@ codex mcp remove brain            # отключить в Codex
 
 ## Автозапуск
 
-`brain sync` через launchd по часам — в :00, :15, :30 и :45 (если Mac спал, пропущенный запуск
+На macOS `brain sync` через launchd по часам — в :00, :15, :30 и :45 (если Mac спал, пропущенный запуск
 выполнится при пробуждении), лог — `~/Library/Logs/brain-sync.log`. Не `StartInterval` и не
 `ProcessType: Background`: с ними macOS откладывала запуски на десятки минут.
+На Windows ту же кнопку «Синхронизировать» обслуживает задача планировщика `local.brain.sync`
+(каждые 15 минут, pythonw без окна, `IgnoreNew` — вторая копия не стартует). Журнал —
+`%LOCALAPPDATA%\brain\brain-sync.log`.
 Проект лежит в `~/brain`, а не в «Документах»: macOS не пускает фоновые задачи launchd
 в защищённые папки (Документы, Рабочий стол, Загрузки) — там агент падает с «Operation not permitted».
 

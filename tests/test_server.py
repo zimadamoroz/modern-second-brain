@@ -5,7 +5,6 @@ import http.client
 import io
 import json
 import os
-import stat
 import sys
 import tempfile
 import threading
@@ -323,7 +322,8 @@ class StateTests(ServerCase):
     def test_state_file_points_to_live_server_and_is_private(self):
         path = server.write_state(self.cfg, self.app.port, self.app.token)
         self.assertEqual(path, self.tmp / "server.json")
-        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        from brain.platform import is_private
+        self.assertTrue(is_private(path))
         self.assertEqual(server.read_state(self.cfg), {"pid": os.getpid(), "port": self.app.port, "token": "secret"})
 
     def test_dead_or_missing_state_is_none(self):
@@ -335,10 +335,16 @@ class StateTests(ServerCase):
 
     def test_serve_reuses_running_server_and_only_opens_browser(self):
         server.write_state(self.cfg, self.app.port, self.app.token)
-        with mock.patch("brain.server.subprocess.run") as run, redirect_stdout(io.StringIO()):
-            code = server.serve(self.cfg, open_browser=True)
+        url = f"http://127.0.0.1:{self.app.port}/?t=secret"
+        if sys.platform == "win32":
+            with mock.patch("os.startfile") as start, redirect_stdout(io.StringIO()):
+                code = server.serve(self.cfg, open_browser=True)
+            start.assert_called_once_with(url)
+        else:
+            with mock.patch("brain.platform.subprocess.run") as run, redirect_stdout(io.StringIO()):
+                code = server.serve(self.cfg, open_browser=True)
+            run.assert_called_once_with(["/usr/bin/open", url], check=False)
         self.assertEqual(code, 0)
-        run.assert_called_once_with(["/usr/bin/open", f"http://127.0.0.1:{self.app.port}/?t=secret"], check=False)
 
     def test_serve_without_built_app_explains_how_to_build(self):
         err = io.StringIO()

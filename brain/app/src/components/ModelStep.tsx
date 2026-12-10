@@ -14,8 +14,8 @@ export function modelReady(model: SetupModel): boolean {
 }
 
 // mark считает страница: ключ сохранён, но проверка не прошла — шаг ещё не готов.
-export function ModelStep({ model, mark, onSaved }: {
-  model: SetupModel; mark: StepMark; onSaved: (model: SetupModel, check: Check) => void;
+export function ModelStep({ model, mark, onSaved, savedLabel = "ключ сохранён в связке ключей" }: {
+  model: SetupModel; mark: StepMark; onSaved: (model: SetupModel, check: Check) => void; savedLabel?: string;
 }) {
   const builtins = model.providers.filter((p) => !p.custom);
   const startsBuiltin = builtins.some((p) => p.base_url === model.base_url);
@@ -75,7 +75,7 @@ export function ModelStep({ model, mark, onSaved }: {
             <input id="mkey" className="su-inp mono grow" type="password" autoComplete="off" value={key}
               placeholder={simple ? "sk-…" : ""} onChange={(e) => setKey(e.target.value)} />
           ) : (
-            <SavedSecret text="ключ сохранён в связке ключей" onReplace={() => setReplace(true)} />
+            <SavedSecret text={savedLabel} onReplace={() => setReplace(true)} />
           )}
           <button className="btn" id="mcheck" type="button" disabled={!canSave} onClick={save}>
             {busy ? "Проверяю…" : "Проверить"}

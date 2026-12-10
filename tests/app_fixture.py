@@ -29,7 +29,8 @@ def fake_first_run() -> None:
     config.write_raw({"setup": {"done": False}, "db_path": str(out / "brain.db"), "inbox": str(out / "inbox"),
                       "sources": {"claude_code": {"roots": [str(out / "claude")]},
                                   "codex": {"roots": [str(out / "codex")]},
-                                  "kimi": {"roots": [str(out / "kimi")]}}})
+                                  "kimi": {"roots": [str(out / "kimi")]},
+                                  "cursor": {"roots": [str(out / "cursor")], "enabled": False}}})
     keychain = {}
     secret_store.put = lambda service, account, secret, command=None: keychain.update(
         {(service, account): secret_store.check_secret(secret)})

@@ -5,6 +5,7 @@ import io
 import json
 import os
 import plistlib
+import shutil
 import signal
 import sys
 import tempfile
@@ -27,11 +28,32 @@ from test_brain import make_cfg, write_jsonl  # noqa: E402
 
 
 def fake_command(tmp: Path, body: str) -> Path:
-    """Исполняемый sh-скрипт вместо системной программы."""
-    path = tmp / "fake"
-    path.write_text("#!/bin/sh\n" + body)
-    path.chmod(0o755)
+    """Исполняемый sh-скрипт вместо системной программы. На Windows его запускает bash из Git."""
+    if os.name == "nt":
+        body = body.replace(str(tmp), tmp.as_posix())
+    path = tmp / "fake.sh"
+    path.write_text("#!/bin/sh\n" + body, encoding="utf-8", newline="\n")
+    if os.name != "nt":
+        path.chmod(0o755)
     return path
+
+
+def _bash() -> str:
+    for candidate in (shutil.which("bash"), r"C:\Program Files\Git\bin\bash.exe",
+                      r"C:\Program Files\Git\usr\bin\bash.exe"):
+        if candidate and os.path.isfile(candidate):
+            return candidate
+    return ""
+
+
+def command_of(fake: Path, *args: str):
+    """Команда, которую secret_store реально запустит: на Unix сам скрипт, на Windows — bash."""
+    if os.name != "nt":
+        return [str(fake), *args]
+    bash = _bash()
+    if not bash:
+        raise unittest.SkipTest("нужен bash (Git for Windows), чтобы прогнать подмену security")
+    return [bash, str(fake), *args]
 
 
 class SecretStoreTests(unittest.TestCase):
@@ -40,7 +62,7 @@ class SecretStoreTests(unittest.TestCase):
 
     def test_put_sends_secret_through_stdin_not_arguments(self):
         fake = fake_command(self.tmp, f'echo "$@" > "{self.tmp}/args"\ncat > "{self.tmp}/stdin"\n')
-        secret_store.put("brain-x", "me@x.ru", 'p"a\\ss', command=[str(fake), "-i"])
+        secret_store.put("brain-x", "me@x.ru", 'p"a\\ss', command=command_of(fake, "-i"))
         self.assertEqual((self.tmp / "args").read_text().strip(), "-i")
         self.assertEqual((self.tmp / "stdin").read_text(),
                          'add-generic-password -U -s "brain-x" -a "me@x.ru" -w "p\\"a\\\\ss"\n')
@@ -53,13 +75,13 @@ class SecretStoreTests(unittest.TestCase):
     def test_put_reports_keychain_refusal(self):
         fake = fake_command(self.tmp, 'cat >/dev/null\necho "User interaction is not allowed." >&2\nexit 1\n')
         with self.assertRaises(RuntimeError) as ctx:
-            secret_store.put("brain-x", "me", "token", command=[str(fake)])
+            secret_store.put("brain-x", "me", "token", command=command_of(fake))
         self.assertIn("not allowed", str(ctx.exception))
 
     def test_refusal_message_never_contains_the_secret(self):
         fake = fake_command(self.tmp, 'cat >/dev/null\necho "rejected: sekret-token-123" >&2\nexit 1\n')
         with self.assertRaises(RuntimeError) as ctx:
-            secret_store.put("brain-x", "me", "sekret-token-123", command=[str(fake)])
+            secret_store.put("brain-x", "me", "sekret-token-123", command=command_of(fake))
         self.assertNotIn("sekret-token-123", str(ctx.exception))
         self.assertIn("rejected: ***", str(ctx.exception))
 
@@ -68,7 +90,7 @@ class SecretStoreTests(unittest.TestCase):
         escaped = 'p\\\\\\"x'      # как в строке команды security -i: p \\ \" x
         fake = fake_command(self.tmp, f"cat >/dev/null\nprintf '%s\\n' 'bad: {escaped} / {secret}' >&2\nexit 1\n")
         with self.assertRaises(RuntimeError) as ctx:
-            secret_store.put("brain-x", "me", secret, command=[str(fake)])
+            secret_store.put("brain-x", "me", secret, command=command_of(fake))
         self.assertEqual(str(ctx.exception), "связка ключей не приняла запись (bad: *** / ***)")
 
     def test_add_command_quotes_and_updates_existing(self):
@@ -104,7 +126,8 @@ class ConfigWriteTests(unittest.TestCase):
         self.assertEqual(stored["llm"], {"model": "m"})
         self.assertEqual(stored["sources"]["gmail"], {"address": "a@b.c", "every_minutes": 5, "enabled": True})
         self.assertEqual(stored["sources"]["telegram"], {"channels": ["x"], "enabled": True})
-        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        from brain.platform import is_private
+        self.assertTrue(is_private(self.path))
         self.assertEqual([p.name for p in self.dir.iterdir()], ["config.json"])  # временных файлов не осталось
 
     def test_missing_file_is_created_and_read_raw_is_empty_before(self):
@@ -159,6 +182,7 @@ class SetupContractTests(unittest.TestCase):
         self.assertEqual(Connector(self.cfg).check(), "настройка не требуется")
 
 
+@unittest.skipUnless(os.name == "posix", "plist launchd проверяется на Unix; на Windows — класс WindowsAutostartTests")
 class AutostartTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -228,6 +252,48 @@ class AutostartTests(unittest.TestCase):
         self.assertFalse((self.tmp / "agents" / "local.brain.sync.plist").exists())  # и новый не оставляем
         self.assertIn("brain autostart on", str(ctx.exception))
         self.assertEqual(len([l for l in self.log() if l.startswith("bootstrap")]), 3)
+
+
+class WindowsAutostartTests(unittest.TestCase):
+    def test_task_is_per_user_hidden_and_does_not_overlap(self):
+        tmp = Path(tempfile.mkdtemp())
+        calls = []
+
+        def run(cmd, **kwargs):
+            calls.append(cmd)
+            text = "Status: Ready\n" if cmd[1] == "/Query" else ""
+            return subprocess.CompletedProcess(cmd, 0, text, "")
+
+        import subprocess
+        with mock.patch.object(autostart, "BACKEND", "schtasks"), \
+                mock.patch.dict(os.environ, {"LOCALAPPDATA": str(tmp)}), \
+                mock.patch("brain.autostart.subprocess.run", run):
+            message = autostart.enable(tmp / "install")
+            self.assertIn("15 минут", message)
+            self.assertEqual(autostart.kick_command(), ["schtasks", "/Run", "/TN", "local.brain.sync"])
+            self.assertTrue(autostart.enabled())
+            create = next(cmd for cmd in calls if "/Create" in cmd)
+            xml = Path(create[create.index("/XML") + 1]).read_text(encoding="utf-16")
+            autostart.disable()
+        self.assertEqual(create[:4], ["schtasks", "/Create", "/TN", "local.brain.sync"])
+        self.assertIn("IgnoreNew", xml)
+        self.assertIn("<Interval>PT15M</Interval>", xml)
+        self.assertIn("LeastPrivilege", xml)
+        self.assertIn("<Hidden>true</Hidden>", xml)
+        self.assertIn("StartWhenAvailable", xml)
+        self.assertNotIn("HighestAvailable", xml)
+        self.assertIn("win_launch.py", xml)
+        self.assertIn("sync", xml)
+        self.assertIn("/Delete", calls[-1])
+
+    def test_disabled_task_is_not_enabled(self):
+        def run(cmd, **kwargs):
+            import subprocess
+            return subprocess.CompletedProcess(cmd, 0, "Status: Disabled\n", "")
+
+        with mock.patch.object(autostart, "BACKEND", "schtasks"), \
+                mock.patch("brain.autostart.subprocess.run", run):
+            self.assertFalse(autostart.enabled())
 
 
 class CliCommandTests(unittest.TestCase):

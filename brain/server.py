@@ -13,7 +13,6 @@ import re
 import secrets
 import signal
 import sqlite3
-import subprocess
 import sys
 import threading
 import time
@@ -351,7 +350,8 @@ def write_state(cfg: dict, port: int, token: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps({"pid": os.getpid(), "port": port, "token": token}), encoding="utf-8")
-    os.chmod(tmp, 0o600)
+    from .platform import restrict
+    restrict(tmp)
     os.replace(tmp, path)
     return path
 
@@ -377,7 +377,8 @@ def serve(cfg: dict, port: int = DEFAULT_PORT, open_browser: bool = False, dev: 
     if running:
         print(f"Сервер уже работает: http://127.0.0.1:{running['port']}/")
         if open_browser:
-            subprocess.run(["/usr/bin/open", open_url(running["port"], running["token"])], check=False)
+            from .platform import open_browser as launch_browser
+            launch_browser(open_url(running["port"], running["token"]))
         return 0
     if not (Path(dist) / "index.html").is_file():
         print("Нет собранного интерфейса (brain/app/dist). Собери: cd brain/app && npm ci && npm run build",
@@ -394,7 +395,8 @@ def serve(cfg: dict, port: int = DEFAULT_PORT, open_browser: bool = False, dev: 
     url = open_url(app.port, app.token)
     print(f"Панель: {url}\nОстановить: Ctrl+C", flush=True)
     if open_browser:
-        subprocess.run(["/usr/bin/open", url], check=False)
+        from .platform import open_browser as launch_browser
+        launch_browser(url)
 
     def stop(*_args) -> None:  # значок меню завершает сервер сигналом TERM
         raise KeyboardInterrupt

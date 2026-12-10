@@ -118,7 +118,12 @@ export type SetupModel = {
 };
 export type SetupState = {
   needed: boolean; done: boolean; model: SetupModel; sources: SetupSource[];
-  mcp: { command: string; claude_code: string; codex: string; claude_desktop: string };
+  mcp: {
+    command: string; claude_code: string; codex: string; claude_desktop: string; cursor: string;
+    claude_desktop_path: string; cursor_path: string;
+  };
+  platform: string;
+  secrets: { in: string; kept: string; saved: string; saved_key: string };
   autostart: { on: boolean; status: string };
   knowledge: { enabled: boolean; owner: string };
 };

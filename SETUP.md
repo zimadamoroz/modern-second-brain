@@ -1,12 +1,39 @@
-# Установка второго мозга — для Claude Code и Codex
+# Установка второго мозга — для Claude Code, Codex и Cursor
 
-Ты помогаешь человеку поставить второй мозг на его Mac. Сделай так:
+Ты помогаешь человеку поставить второй мозг. На Mac и на Windows шаги разные.
 
-1. Проверь, что это macOS: `uname -s` выводит `Darwin`. Если нет — скажи, что пока поддерживается только macOS, и остановись.
+## Windows
+
+Если `uname` недоступен или система Windows:
+
+1. Выполни в PowerShell (права администратора не нужны, политику выполнения менять не нужно):
+
+   ```powershell
+   irm https://raw.githubusercontent.com/zimadamoroz/modern-second-brain/main/install.ps1 | iex
+   ```
+
+   Если человек сохранил файл и PowerShell отказывается его запускать:
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+   ```
+
+   Нет Python 3.9+ или git — установщик сам напишет, что поставить. `gh` необязателен.
+2. Установщик откроет настройку в браузере. Скажи: «Пройди пять шагов. Ключи и пароли вводи только там».
+   Если браузер не открылся — `brain serve --open`.
+3. Когда человек закончит, на шаге «Подключить к нейронкам» для Cursor — фрагмент в
+   `%USERPROFILE%\.cursor\mcp.json`. Для Claude Code команда с этого же шага. Попроси перезапустить программу.
+
+## macOS
+
+Сделай так:
+
+1. Проверь, что это macOS: `uname -s` выводит `Darwin`. Если это не macOS и не Windows — скажи, что
+   установщик рассчитан на macOS и Windows, и остановись.
 2. Выполни одну команду:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/vladilenm/modern-second-brain/main/install.sh | sh
+   curl -fsSL https://raw.githubusercontent.com/zimadamoroz/modern-second-brain/main/install.sh | sh
    ```
 
    Если установщик просит Command Line Tools — попроси человека выполнить `xcode-select --install`,
@@ -25,8 +52,10 @@
 Правила:
 
 - **Никогда не проси ключи, пароли и токены в чате** и не вводи их сам: ни ключ модели, ни пароли приложений
-  почты, ни токены Notion и YouTube. Они вводятся только на экране «Настройка» и уходят в связку ключей macOS.
+  почты, ни токены Notion и YouTube. Они вводятся только на экране «Настройка» и уходят в связку ключей macOS
+  или в диспетчер учётных данных Windows.
   Если человек прислал секрет в чат — не используй его и предложи отозвать и создать новый.
-- Не правь `~/brain/config.json` руками и не клади секреты командой `security` — для этого есть панель.
+- Не правь `~/brain/config.json` (на Windows — `%USERPROFILE%\brain\config.json`) руками и не клади секреты
+  командой `security` или `cmdkey` — для этого есть панель.
 - Не ставь в `~/Documents`, `~/Desktop` или `~/Downloads`: macOS не пускает туда фоновую синхронизацию.
 - Обновление потом — `brain update`, удаление — по разделу «Обновление и удаление» в README.

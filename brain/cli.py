@@ -197,8 +197,8 @@ def cmd_dashboard(args, cfg) -> int:
     path = dashboard.build(db.connect(cfg["db_path"]), cfg)
     print(path)
     if args.open:
-        import subprocess
-        subprocess.run(["/usr/bin/open", str(path)], check=False)
+        from .platform import open_browser
+        open_browser(str(path))
     return 0
 
 

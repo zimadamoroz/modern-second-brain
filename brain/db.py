@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import sqlite3
 from pathlib import Path
 from typing import List, Optional, Set, Tuple
@@ -169,10 +168,8 @@ def connect(path: str) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode = WAL")
     conn.executescript(SCHEMA)
     migrate(conn)
-    try:
-        os.chmod(p, 0o600)
-    except OSError:
-        pass
+    from .platform import restrict
+    restrict(p)
     return conn
 
 
