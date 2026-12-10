@@ -95,8 +95,14 @@ class SetupViewsTests(unittest.TestCase):
                                               "required": False, "saved": False})
         self.assertEqual(gmail["need"], "нужен пароль приложения")
         self.assertEqual(self.source(state, "notion")["need"], "нужен API-токен Notion")  # аббревиатура как есть
-        self.assertIn("bin/brain mcp", state["mcp"]["claude_code"])
-        self.assertEqual(json.loads(state["mcp"]["claude_desktop"])["mcpServers"]["brain"]["args"], ["mcp"])
+        snippet = json.loads(state["mcp"]["claude_desktop"])["mcpServers"]["brain"]
+        if sys.platform == "win32":
+            self.assertIn(" mcp", state["mcp"]["claude_code"])
+            self.assertTrue(snippet["command"].lower().endswith("python.exe"))
+            self.assertIn("mcp", snippet["args"])
+        else:
+            self.assertIn("bin/brain mcp", state["mcp"]["claude_code"])
+            self.assertEqual(snippet["args"], ["mcp"])
         self.assertEqual(state["autostart"], {"on": False, "status": "автозапуск выключен"})
         self.assertEqual(state["knowledge"], {"enabled": False, "owner": ""})
         self.assertFalse(self.path.exists())             # чтение ничего не создаёт
