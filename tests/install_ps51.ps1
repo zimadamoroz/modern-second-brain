@@ -1,4 +1,4 @@
-# Windows PowerShell 5.1. Файл нарочно ASCII: без BOM 5.1 читает его в системной ANSI.
+﻿# Windows PowerShell 5.1. Файл нарочно ASCII: без BOM 5.1 читает его в системной ANSI.
 # Повторяет irm|iex, кодовую страницу 866 и профиль с кириллицей и пробелом.
 $ErrorActionPreference = 'Stop'
 
