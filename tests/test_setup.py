@@ -286,6 +286,15 @@ class WindowsAutostartTests(unittest.TestCase):
         self.assertIn("sync", xml)
         self.assertIn("/Delete", calls[-1])
 
+    def test_task_xml_keeps_non_ascii_profile_path(self):
+        root = Path("C:/Users/\u0410\u043b\u0435\u043a\u0441\u0435\u0439/brain")
+        log = Path("C:/Users/\u0410\u043b\u0435\u043a\u0441\u0435\u0439/AppData/Local/brain/brain-sync.log")
+        xml = autostart.render_task_xml(root, log)
+        self.assertIn("\u0410\u043b\u0435\u043a\u0441\u0435\u0439", xml)
+        raw = xml.encode("utf-16")
+        self.assertTrue(raw.startswith(b"\xff\xfe"))
+        self.assertIn("\u0410\u043b\u0435\u043a\u0441\u0435\u0439", raw.decode("utf-16"))
+
     def test_disabled_task_is_not_enabled(self):
         def run(cmd, **kwargs):
             import subprocess

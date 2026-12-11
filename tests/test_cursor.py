@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -17,6 +18,7 @@ _sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
 import _pin_security  # noqa: F401,E402
 from brain import db  # noqa: E402
 from brain import sync as sync_mod  # noqa: E402
+from brain.connectors import cursor as cursor_mod  # noqa: E402
 from brain.connectors.cursor import CursorConnector  # noqa: E402
 from brain.projects import project_key  # noqa: E402
 from brain.timeutil import to_iso  # noqa: E402
@@ -187,6 +189,17 @@ class CursorSyncTests(unittest.TestCase):
         self.assertGreaterEqual(third["changed"], 1)
         body = conn.execute("SELECT body FROM records WHERE external_id = ?", (CID,)).fetchone()[0]
         self.assertIn("подвал", body)
+
+
+class CursorProfileTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "каталог Cursor на Windows берётся из APPDATA")
+    def test_cyrillic_profile_uses_appdata(self):
+        home = Path(tempfile.mkdtemp()) / "\u0410\u043b\u0435\u043a\u0441\u0435\u0439"
+        appdata = home / "AppData" / "Roaming"
+        env = {"USERPROFILE": str(home), "APPDATA": str(appdata), "BRAIN_CURSOR_USER": ""}
+        with mock.patch.dict(os.environ, env), mock.patch.object(cursor_mod.Path, "home", return_value=home):
+            found = cursor_mod.default_cursor_user()
+        self.assertEqual(found, appdata / "Cursor" / "User")
 
 
 if __name__ == "__main__":

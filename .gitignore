@@ -9,5 +9,7 @@ menubar/build/
 .claude/worktrees/
 .DS_Store
 node_modules/
+# Ставит install.ps1 в корень установки: путь через %~dp0, в репозиторий не входит.
+/brain.cmd
 # Рабочие материалы других задач (скриншоты, настройки программ) — не часть проекта
 outputs/
