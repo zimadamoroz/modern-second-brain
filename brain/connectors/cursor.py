@@ -3,6 +3,7 @@
 Глобальная база %APPDATA%\\Cursor\\User\\globalStorage\\state.vscdb (на macOS — в Application Support)
 хранит composerData:<id> и bubbleId:<composerId>:<bubbleId>. Папка проекта — в
 workspaceStorage/<hash>/workspace.json, а состав чатов воркспейса — в его state.vscdb.
+Если чата там нет, папка берётся из путей в composerData: file URI, .cursor и новые файлы.
 
 База только читается: соединение mode=ro, при занятом файле — копия. Незнакомая схема и битый JSON
 пропускаются, синхронизация из-за одного чата не падает. Пока Cursor запущен, писать в его файл нельзя.
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -126,13 +128,35 @@ def _bubble_text(bubble: dict) -> str:
     return str(text).strip()
 
 
+# Текст реплик и тела файлов не сканируем: оттуда легко вытащить чужой путь.
+_HINT_SKIP = {
+    "text", "rawtext", "richtext", "content", "initialcontent", "originaltext",
+    "name", "title", "summary", "thinking", "markdown", "description", "diff",
+    "newcontent", "suggesteddiff", "code", "body",
+}
+_DRIVE_URI = re.compile(r"^/[A-Za-z]:")
+
+
 def _file_uri_to_path(value: str) -> str:
-    if value.lower().startswith("file:"):
-        path = unquote(urlparse(value).path or "")
-        if len(path) >= 3 and path[0] == "/" and path[2] == ":":
+    """file:///c%3A/… и c:\\… → c:/…. %3A — закодированное двоеточие диска."""
+    text = value.strip().strip('"')
+    if not text:
+        return ""
+    if text.lower().startswith("file:"):
+        parsed = urlparse(text)
+        path = unquote(parsed.path or "")
+        netloc = unquote(parsed.netloc or "")
+        if re.match(r"^[A-Za-z]:$", netloc):
+            path = netloc + path
+        elif _DRIVE_URI.match(path):
             path = path[1:]
-        return path or value
-    return value
+        text = path or text
+    else:
+        if "%" in text:
+            text = unquote(text)
+        if _DRIVE_URI.match(text):
+            text = text[1:]
+    return text.replace("\\", "/")
 
 
 def _coerce_path(value) -> Optional[str]:
@@ -147,29 +171,157 @@ def _coerce_path(value) -> Optional[str]:
     return None
 
 
+def _ignored_hint(path: str) -> bool:
+    """Кэш плагинов и профиль Windows — не папка проекта.
+
+    Чат, который трогал только их, остаётся без проекта, а не прилипает к AppData.
+    """
+    folded = path.replace("\\", "/").casefold()
+    if "/.cursor/plugins/cache" in folded or folded.endswith("/.cursor/plugins/cache"):
+        return True
+    if re.search(r"(?:^|/)users/[^/]+/appdata(?:/|$)", folded):
+        return True
+    if folded == "~/appdata" or folded.startswith("~/appdata/"):
+        return True
+    return False
+
+
+def _cursor_workspace(path: str) -> Optional[str]:
+    """…/сайт/admin/.cursor/rules/php.mdc → …/сайт/admin. Нет сегмента .cursor — None."""
+    parts = path.split("/")
+    for index, segment in enumerate(parts):
+        if segment.casefold() != ".cursor":
+            continue
+        root = "/".join(parts[:index]).rstrip("/")
+        return root or None
+    return None
+
+
+def _looks_like_path(value: str) -> bool:
+    text = value.strip()
+    if not text or len(text) > 1024 or "\n" in text or "\r" in text:
+        return False
+    low = text.lower()
+    if low.startswith("file:"):
+        return True
+    if re.match(r"^[A-Za-z]:[\\/]", text):
+        return True
+    if text.startswith("\\\\") or text.startswith("~/") or text.startswith("~\\"):
+        return True
+    return text.startswith("/") and text.count("/") >= 2
+
+
 def _as_project(raw) -> Optional[str]:
     text = _coerce_path(raw)
     if not text:
         return None
     path = _file_uri_to_path(text)
-    if path.lower().replace("\\", "/").endswith(".code-workspace"):
-        path = str(Path(path).parent)
+    if len(path) > 3:
+        path = path.rstrip("/")
+    if path.casefold().endswith(".code-workspace"):
+        path = path.rsplit("/", 1)[0] or path
+    workspace = _cursor_workspace(path)
+    if workspace:
+        path = workspace
+    if not path or _ignored_hint(path):
+        return None
     return home_relative(path)
 
 
+def _hint_folder(raw: str) -> Optional[str]:
+    """Файл или папка из composerData → каталог проекта, если путь не служебный."""
+    path = _file_uri_to_path(raw)
+    if not path or _ignored_hint(path):
+        return None
+    if len(path) > 3:
+        path = path.rstrip("/")
+    workspace = _cursor_workspace(path)
+    if workspace:
+        if _ignored_hint(workspace):
+            return None
+        return home_relative(workspace)
+    if path.casefold().endswith(".code-workspace"):
+        path = path.rsplit("/", 1)[0]
+    else:
+        name = path.rsplit("/", 1)[-1]
+        # php.mdc и index.php — файлы; admin и xml — уже папки.
+        if "." in name and not name.startswith(".") and not path.endswith(":"):
+            parent = path.rsplit("/", 1)[0]
+            if parent and not parent.endswith(":"):
+                path = parent
+    if not path or path.endswith(":") or _ignored_hint(path) or re.fullmatch(r"[A-Za-z]:", path):
+        return None
+    return home_relative(path)
+
+
+def _iter_hint_paths(node, depth: int = 0) -> Iterator[str]:
+    if depth > 12 or node is None:
+        return
+    if isinstance(node, str):
+        stripped = node.strip()
+        if _looks_like_path(stripped):
+            yield stripped
+            return
+        if depth > 0 and stripped[:1] in "[{" and len(stripped) <= 200_000:
+            parsed = _loads(stripped)
+            if isinstance(parsed, (dict, list)):
+                yield from _iter_hint_paths(parsed, depth + 1)
+        return
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if isinstance(key, str) and _looks_like_path(key):
+                yield key
+            if isinstance(key, str) and key.casefold() in _HINT_SKIP:
+                continue
+            yield from _iter_hint_paths(value, depth + 1)
+        return
+    if isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _iter_hint_paths(item, depth + 1)
+
+
+def _popular(paths: List[str]) -> Optional[str]:
+    if not paths:
+        return None
+    counts: Dict[str, int] = {}
+    order: List[str] = []
+    for path in paths:
+        ident = path.casefold() if os.name == "nt" or re.match(r"^[A-Za-z]:", path) else path
+        if ident not in counts:
+            order.append(ident)
+        counts[ident] = counts.get(ident, 0) + 1
+    best = max(order, key=lambda ident: counts[ident])
+    for path in paths:
+        ident = path.casefold() if os.name == "nt" or re.match(r"^[A-Za-z]:", path) else path
+        if ident == best:
+            return path
+    return paths[0]
+
+
 def _project_hint(data: dict) -> Optional[str]:
+    """Папка проекта, если composerId нет в workspaceStorage.
+
+    Сначала явное поле воркспейса. Иначе пути из composerData: originalFileStates,
+    codeBlockData, toolDisplayPath, newlyCreatedFiles/Folders, context и остальные
+    поля с путями. Каталог, внутри которого лежит .cursor, — корень воркспейса.
+    """
+    if not isinstance(data, dict):
+        return None
     for key in ("workspaceIdentifier", "workspace"):
         found = _as_project(data.get(key))
         if found:
             return found
-    context = data.get("context")
-    if isinstance(context, dict):
-        for key in ("folderSelections", "fileSelections"):
-            for item in context.get(key) or []:
-                found = _as_project(item)
-                if found:
-                    return found
-    return None
+    cursor_roots: List[str] = []
+    folders: List[str] = []
+    for raw in _iter_hint_paths(data):
+        folder = _hint_folder(raw)
+        if not folder:
+            continue
+        if _cursor_workspace(_file_uri_to_path(raw)):
+            cursor_roots.append(folder)
+        else:
+            folders.append(folder)
+    return _popular(cursor_roots) or _popular(folders)
 
 
 @contextmanager

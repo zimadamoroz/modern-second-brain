@@ -191,6 +191,169 @@ class CursorSyncTests(unittest.TestCase):
         self.assertIn("подвал", body)
 
 
+class CursorProjectHintTests(unittest.TestCase):
+    URI = "file:///c%3A/inetpub/wwwroot/fujitravel_8.3/admin/.cursor/rules/php.mdc"
+    WIN = r"c:\inetpub\wwwroot\fujitravel_8.3\admin\.cursor\rules\php.mdc"
+    ROOT = "c:/inetpub/wwwroot/fujitravel_8.3/admin"
+
+    def test_file_uri_and_backslash_decode_to_the_same_path(self):
+        decode = cursor_mod._file_uri_to_path
+        self.assertEqual(decode(self.URI), self.ROOT + "/.cursor/rules/php.mdc")
+        self.assertEqual(decode(self.WIN), self.ROOT + "/.cursor/rules/php.mdc")
+        self.assertEqual(decode("file://c%3A/inetpub/wwwroot/enjoy-ski/admin"), "c:/inetpub/wwwroot/enjoy-ski/admin")
+        self.assertEqual(decode("/c%3A/inetpub/wwwroot/snovid/xml/feed.php"), "c:/inetpub/wwwroot/snovid/xml/feed.php")
+
+    def test_each_composer_field_finds_the_cursor_workspace(self):
+        uri = self.URI
+        win = self.WIN
+        cases = {
+            "originalFileStates": {"originalFileStates": {uri: {"content": "<?php echo 1;"}}},
+            "toolDisplayPath": {"fullConversationHeadersOnly": [
+                {"bubbleId": "u", "type": 1, "grouping": {"toolDisplayPath": win}},
+            ]},
+            "codeBlockData": {"codeBlockData": {uri: {"0": {"status": "accepted", "code": "<?php"}}}},
+            "context file": {"context": {"fileSelections": [{"uri": {"external": uri, "fsPath": win}}]}},
+            "context folder": {"context": {"folderSelections": [
+                {"folder": r"c:\inetpub\wwwroot\fujitravel_8.3\admin"},
+            ]}},
+            "workspace": {"workspaceIdentifier": {"uri": "file:///c%3A/inetpub/wwwroot/fujitravel_8.3/admin"}},
+        }
+        for label, data in cases.items():
+            hint = cursor_mod._project_hint(data)
+            self.assertIsNotNone(hint, label)
+            self.assertEqual(hint.replace("\\", "/").casefold(), self.ROOT, label)
+            self.assertEqual(project_key(hint), ("fujitravel-8.3", "fujitravel_8.3"), label)
+
+    def test_file_outside_cursor_dir_still_names_the_site(self):
+        data = {
+            "newlyCreatedFiles": [{"fsPath": r"c:\inetpub\wwwroot\snovid\xml\feed.php"}],
+            "newlyCreatedFolders": [r"c:\inetpub\wwwroot\snovid\xml"],
+            "context": {"fileSelections": [{"path": "/c%3A/inetpub/wwwroot/snovid/xml/feed.php"}]},
+        }
+        hint = cursor_mod._project_hint(data)
+        self.assertEqual(hint.replace("\\", "/").casefold(), "c:/inetpub/wwwroot/snovid/xml")
+        self.assertEqual(project_key(hint), ("snovid", "snovid"))
+        only_file = {"newlyCreatedFiles": [r"c:\xampp\htdocs\nidera\admin\index.php"]}
+        self.assertEqual(project_key(cursor_mod._project_hint(only_file)), ("nidera", "nidera"))
+
+    def test_plugin_cache_and_appdata_are_not_projects(self):
+        cache = "file:///c%3A/Users/Alex/.cursor/plugins/cache/extensions/demo/index.js"
+        appdata = r"c:\Users\Alex\AppData\Roaming\Cursor\User\globalStorage\state.vscdb"
+        self.assertIsNone(cursor_mod._project_hint({
+            "originalFileStates": {cache: {"content": "plugin"}},
+            "codeBlockData": {appdata: {}},
+            "conversation": [{"type": 1, "text": "c:\\inetpub\\wwwroot\\should-not-count\\admin\\a.php"}],
+        }))
+        mixed = cursor_mod._project_hint({
+            "originalFileStates": {
+                cache: {},
+                self.URI: {"content": "rule"},
+            },
+            "fullConversationHeadersOnly": [
+                {"grouping": {"toolDisplayPath": appdata}},
+                {"grouping": {"toolDisplayPath": self.WIN}},
+            ],
+        })
+        self.assertEqual(mixed.replace("\\", "/").casefold(), self.ROOT)
+
+    def test_most_common_cursor_workspace_wins(self):
+        ski = "file:///c%3A/inetpub/wwwroot/enjoy-ski/admin/.cursor/rules/{}.mdc"
+        data = {"originalFileStates": {
+            ski.format("a"): {},
+            ski.format("b"): {},
+            "file:///c%3A/xampp/htdocs/nidera/admin/.cursor/rules/c.mdc": {},
+        }}
+        hint = cursor_mod._project_hint(data)
+        self.assertEqual(hint.replace("\\", "/").casefold(), "c:/inetpub/wwwroot/enjoy-ski/admin")
+        self.assertEqual(project_key(hint), ("enjoy-ski", "enjoy-ski"))
+
+    def test_code_workspace_and_plain_file_become_directories(self):
+        workspace = cursor_mod._project_hint({
+            "workspace": r"c:\inetpub\wwwroot\enjoy-ski\enjoy-ski.code-workspace",
+        })
+        self.assertEqual(workspace.replace("\\", "/").casefold(), "c:/inetpub/wwwroot/enjoy-ski")
+        self.assertEqual(project_key(workspace), ("enjoy-ski", "enjoy-ski"))
+        plain = cursor_mod._project_hint({
+            "newlyCreatedFiles": [r"C:\Users\someone\dev\client\src\main.ts"],
+        })
+        self.assertEqual(plain.replace("\\", "/"), "C:/Users/someone/dev/client/src")
+        self.assertEqual(project_key(plain), ("src", "src"))
+
+    def test_explicit_workspace_beats_file_hints(self):
+        hint = cursor_mod._project_hint({
+            "workspace": "file:///C:/xampp/htdocs/nidera",
+            "originalFileStates": {self.URI: {}},
+        })
+        self.assertEqual(project_key(hint), ("nidera", "nidera"))
+
+    def test_parse_without_workspace_storage_uses_composer_paths(self):
+        tmp = Path(tempfile.mkdtemp())
+        user = tmp / "User"
+        cid = "win-1"
+        composer = {
+            "composerId": cid,
+            "name": "Правила PHP",
+            "fullConversationHeadersOnly": [
+                {"bubbleId": "u", "type": 1, "grouping": {"toolDisplayPath": self.WIN}},
+                {"bubbleId": "a", "type": 2},
+            ],
+            "originalFileStates": {self.URI: {"content": "<?php"}},
+            "codeBlockData": {self.URI: {"0": {"status": "accepted"}}},
+            "newlyCreatedFiles": [r"c:\inetpub\wwwroot\fujitravel_8.3\admin\src\new.php"],
+            "newlyCreatedFolders": [r"c:\inetpub\wwwroot\fujitravel_8.3\admin\src"],
+            "context": {
+                "fileSelections": [{"uri": {"external": self.URI}}],
+                "folderSelections": [{"folder": r"c:\inetpub\wwwroot\fujitravel_8.3\admin"}],
+            },
+        }
+        write_db(user / "globalStorage" / "state.vscdb", [
+            (f"composerData:{cid}", json.dumps(composer)),
+            (f"bubbleId:{cid}:u", json.dumps({"type": 1, "text": "Обнови правило PHP"})),
+            (f"bubbleId:{cid}:a", json.dumps({"type": 2, "text": "Готово"})),
+        ])
+        found = CursorConnector(cursor_cfg(tmp, user)).parse(user / "globalStorage" / "state.vscdb")
+        self.assertEqual([rec.external_id for rec in found], [cid])
+        self.assertEqual(found[0].project.replace("\\", "/").casefold(), self.ROOT)
+        self.assertEqual(project_key(found[0].project), ("fujitravel-8.3", "fujitravel_8.3"))
+        self.assertIn("Обнови правило PHP", found[0].body)
+
+    def test_cache_only_chat_stays_without_project(self):
+        tmp = Path(tempfile.mkdtemp())
+        user = tmp / "User"
+        composer = {
+            "composerId": "cache-1",
+            "conversation": [
+                {"type": 1, "text": "только кэш плагина"},
+                {"type": 2, "text": "ок"},
+            ],
+            "originalFileStates": {
+                "file:///c%3A/Users/Alex/.cursor/plugins/cache/extensions/demo/index.js": {"content": "x"},
+            },
+            "newlyCreatedFiles": [r"c:\Users\Alex\AppData\Roaming\Cursor\User\snippets\php.json"],
+        }
+        write_db(user / "globalStorage" / "state.vscdb", [
+            ("composerData:cache-1", json.dumps(composer)),
+        ])
+        found = CursorConnector(cursor_cfg(tmp, user)).parse(user / "globalStorage" / "state.vscdb")
+        self.assertEqual(len(found), 1)
+        self.assertIsNone(found[0].project)
+
+    def test_workspace_storage_beats_composer_hint(self):
+        tmp = Path(tempfile.mkdtemp())
+        user = tree(tmp)
+        path = user / "globalStorage" / "state.vscdb"
+        conn = sqlite3.connect(path)
+        row = conn.execute("SELECT value FROM cursorDiskKV WHERE key = ?", (f"composerData:{CID}",)).fetchone()
+        data = json.loads(row[0])
+        data["originalFileStates"] = {self.URI: {"content": "rule"}}
+        data["fullConversationHeadersOnly"][0]["grouping"] = {"toolDisplayPath": self.WIN}
+        conn.execute("UPDATE cursorDiskKV SET value = ? WHERE key = ?", (json.dumps(data), f"composerData:{CID}"))
+        conn.commit()
+        conn.close()
+        found = {rec.external_id: rec for rec in CursorConnector(cursor_cfg(tmp, user)).parse(path)}
+        self.assertEqual(project_key(found[CID].project), ("nidera", "nidera"))
+
+
 class CursorProfileTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "каталог Cursor на Windows берётся из APPDATA")
     def test_cyrillic_profile_uses_appdata(self):
