@@ -526,6 +526,75 @@ class ProjectKeyTests(unittest.TestCase):
         self.assertEqual(projects.project_key("vladilenm/modern-second-brain")[0], "modern-second-brain")
 
 
+class WebRootProjectTests(unittest.TestCase):
+    def setUp(self):
+        from brain import projects
+        self.projects = projects
+        self.addCleanup(projects.configure, None)
+        projects.configure(None)
+
+    def test_site_folder_not_admin_or_xml(self):
+        key = self.projects.project_key
+        self.assertEqual(key(r"c:\inetpub\wwwroot\fujitravel_new\admin"), ("fujitravel-new", "fujitravel_new"))
+        self.assertEqual(key(r"c:/inetpub/wwwroot/fujitravel_8.3/admin"), ("fujitravel-8.3", "fujitravel_8.3"))
+        self.assertEqual(key(r"C:\xampp\htdocs\nidera\admin"), ("nidera", "nidera"))
+        self.assertEqual(key("c:/inetpub/wwwroot/enjoy-ski/admin"), ("enjoy-ski", "enjoy-ski"))
+        self.assertEqual(key(r"c:\inetpub\wwwroot\snovid\xml"), ("snovid", "snovid"))
+        self.assertEqual(key(r"c:\inetpub\wwwroot\snovid\xml\feeds\out"), ("snovid", "snovid"))
+        # Сам каталог сайта и репозиторий с тем же именем по-прежнему один ключ.
+        self.assertEqual(key(r"C:\xampp\htdocs\nidera"), ("nidera", "nidera"))
+        self.assertEqual(key(r"C:\xampp\htdocs\nidera\admin")[0], key("acme/nidera")[0])
+        self.assertEqual(key("~/dev/client/src"), ("src", "src"))
+        self.assertEqual(key("acme/nidera"), ("nidera", "nidera"))
+
+    def test_windows_uri_and_case_do_not_change_the_site(self):
+        key = self.projects.project_key
+        uri = "file:///c%3A/inetpub/wwwroot/enjoy-ski/admin/index.php"
+        self.assertEqual(self.projects.normalize_project_path(uri), "c:/inetpub/wwwroot/enjoy-ski/admin/index.php")
+        self.assertEqual(key(uri), ("enjoy-ski", "enjoy-ski"))
+        self.assertEqual(key("file://c%3A/inetpub/wwwroot/snovid/xml"), ("snovid", "snovid"))
+        encoded = "/c%3A/inetpub/wwwroot/fujitravel_8.3/admin/.cursor/rules/php.mdc"
+        self.assertEqual(key(encoded), ("fujitravel-8.3", "fujitravel_8.3"))
+        self.assertEqual(
+            self.projects.normalize_project_path(r"c:\inetpub\wwwroot\fujitravel_8.3\admin"),
+            "c:/inetpub/wwwroot/fujitravel_8.3/admin",
+        )
+        self.assertEqual(key(r"C:\XAMPP\htdocs\Nidera\admin"), ("nidera", "Nidera"))
+        self.assertEqual(key(r"C:\Inetpub\WWWRoot\Enjoy-Ski\xml"), ("enjoy-ski", "Enjoy-Ski"))
+        # Вне веб-корня последняя папка остаётся именем проекта.
+        self.assertEqual(key(r"C:\Users\someone\dev\client\admin"), ("admin", "admin"))
+
+    def test_custom_roots_and_path_aliases(self):
+        self.projects.configure({
+            "project_roots": [r"D:\sites", "custom/vhosts", "inetpub/wwwroot"],
+            "project_aliases": {
+                "modern_second_brain": "brain",
+                "nidera": "from-slug",
+                r"c:\xampp\htdocs\nidera": "from-path",
+                "c:/inetpub/wwwroot/fujitravel_*": "fuji",
+                "c:/inetpub/wwwroot/enjoy-ski/*": "ski",
+                "*/snovid": "snow",
+                "*/snovid/*": "snow",
+            },
+        })
+        key = self.projects.project_key
+        # Встроенные корни живы, даже если в config только дополнение.
+        self.assertEqual(key(r"c:\xampp\htdocs\nidera\admin"), ("from-path", "from-path"))
+        self.assertEqual(key("acme/nidera"), ("from-slug", "from-slug"))
+        self.assertEqual(key(r"D:\sites\shop\admin"), ("shop", "shop"))
+        self.assertEqual(key(r"c:\custom\vhosts\shop\xml"), ("shop", "shop"))
+        self.assertEqual(key("vladilenm/modern-second-brain"), ("brain", "brain"))
+        self.assertEqual(key(r"c:\inetpub\wwwroot\fujitravel_new\admin"), ("fuji", "fuji"))
+        self.assertEqual(key("file:///c%3A/inetpub/wwwroot/fujitravel_8.3/admin"), ("fuji", "fuji"))
+        self.assertEqual(key("c:/inetpub/wwwroot/enjoy-ski"), ("ski", "ski"))
+        self.assertEqual(key("c:/inetpub/wwwroot/enjoy-ski/admin"), ("ski", "ski"))
+        self.assertEqual(key(r"C:\inetpub\wwwroot\snovid\xml"), ("snow", "snow"))
+        self.projects.configure(None)
+        self.assertEqual(key(r"D:\sites\shop\admin"), ("admin", "admin"))
+        self.assertEqual(key("vladilenm/modern-second-brain")[0], "modern-second-brain")
+        self.assertEqual(key(r"c:\inetpub\wwwroot\fujitravel_new\admin"), ("fujitravel-new", "fujitravel_new"))
+
+
 class SyncTests(unittest.TestCase):
     def test_idle_window_and_cursor(self):
         tmp = Path(tempfile.mkdtemp())

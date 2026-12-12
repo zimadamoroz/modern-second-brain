@@ -10,8 +10,9 @@
     "~/Documents/dev/автоматический-бот"
   ],
   "topic_stopwords": ["имя фамилия", "ник"],
-  "project_aliases": {"имя-репозитория": "имя-папки"},
+  "project_aliases": {"имя-репозитория": "имя-папки", "c:/inetpub/wwwroot/старый-сайт/*": "сайт"},
   "project_ignore": ["~/папка-с-прогонами/*"],
+  "project_roots": ["d:/мои-сайты"],
   "search": {
     "half_life_days": 120,
     "recency_weight": 0.35
