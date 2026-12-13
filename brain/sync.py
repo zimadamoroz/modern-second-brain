@@ -108,6 +108,7 @@ def _sync_files(conn: sqlite3.Connection, connector, prefixes: List[str], rescan
                 counts["new"] += status == "new"
                 counts["changed"] += status == "changed"
             db.set_file_state(conn, key, st.st_mtime, st.st_size)
+            # «same» всё равно мог поправить location или project — не оставляем это незакоммиченным.
             conn.commit()
         except Exception as exc:  # один битый файл не должен ронять весь источник
             conn.rollback()
