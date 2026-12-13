@@ -293,6 +293,47 @@ class StoreAndSearchTests(unittest.TestCase):
         self.assertEqual(db.upsert(self.conn, r), "changed")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM records_fts").fetchone()[0], 1)
 
+    def _stored(self, ext):
+        return self.conn.execute(
+            """SELECT project, summary, summarized_hash, summarized_at, content_hash
+               FROM records WHERE external_id = ?""",
+            (ext,),
+        ).fetchone()
+
+    def test_upsert_fills_project_when_content_hash_is_unchanged(self):
+        r = self.rec("1", "текст", "2026-10-01T00:00:00Z")
+        self.assertEqual(db.upsert(self.conn, r), "new")
+        self.conn.execute(
+            """UPDATE records SET summary = ?, summarized_hash = content_hash, summarized_at = ?
+               WHERE external_id = '1'""",
+            ("карточка", "2026-10-02T00:00:00Z"),
+        )
+        r.project = "~/p/club"
+        self.assertEqual(db.upsert(self.conn, r), "same")
+        row = self._stored("1")
+        self.assertEqual(row["project"], "~/p/club")
+        self.assertEqual(row["summary"], "карточка")
+        self.assertEqual(row["summarized_hash"], row["content_hash"])
+        self.assertEqual(row["summarized_at"], "2026-10-02T00:00:00Z")
+        r.project = "~/p/other"
+        self.assertEqual(db.upsert(self.conn, r), "same")
+        row = self._stored("1")
+        self.assertEqual(row["project"], "~/p/other")
+        self.assertEqual(row["summary"], "карточка")
+        self.assertEqual(row["summarized_hash"], row["content_hash"])
+        self.assertEqual(row["summarized_at"], "2026-10-02T00:00:00Z")
+
+    def test_upsert_does_not_clear_project_when_incoming_is_empty(self):
+        r = self.rec("1", "текст", "2026-10-01T00:00:00Z")
+        r.project = "~/p/club"
+        self.assertEqual(db.upsert(self.conn, r), "new")
+        r.project = None
+        self.assertEqual(db.upsert(self.conn, r), "same")
+        self.assertEqual(self._stored("1")["project"], "~/p/club")
+        r.project = ""
+        self.assertEqual(db.upsert(self.conn, r), "same")
+        self.assertEqual(self._stored("1")["project"], "~/p/club")
+
     def test_word_forms_case_and_recency(self):
         db.upsert(self.conn, self.rec("old", "Ошибка в клубном боте: цена 30 000", "2024-01-01T00:00:00Z"))
         db.upsert(self.conn, self.rec("new", "Ошибка в клубном боте: цена 49 000", "2026-10-25T00:00:00Z"))
@@ -629,6 +670,62 @@ class SyncTests(unittest.TestCase):
         [location] = [r[0] for r in conn.execute("SELECT location FROM records WHERE source = 'codex'")]
         self.assertTrue(location.endswith("rollout-s.jsonl.zst"))
         self.assertEqual([r[0] for r in conn.execute("SELECT path FROM file_state")], [str(packed)])
+
+
+class _SameFile(base_mod.FileConnector):
+    """Один файл, записи подставляет тест: так проверяем коммит при status == 'same'."""
+    name = source = "samefile"
+    title = "Файл"
+    about = "тест неизменного файла"
+    records: list = []
+
+    def files(self):
+        return [Path(self.settings["roots"][0])]
+
+    def parse(self, path):
+        return list(self.records)
+
+
+class SameHashProjectSyncTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.cfg = make_cfg(self.tmp)
+        path = self.tmp / "chat.jsonl"
+        path.write_text("x", encoding="utf-8")
+        old = time.time() - 3600
+        os.utime(path, (old, old))
+        self.cfg["sources"]["samefile"] = {"enabled": True, "roots": [str(path)], "idle_minutes": 0}
+        self.conn = db.connect(self.cfg["db_path"])
+        connectors.ALL["samefile"] = _SameFile
+        self.addCleanup(connectors.ALL.pop, "samefile", None)
+        _SameFile.records = []
+
+    def test_rescan_commits_project_when_every_record_is_same(self):
+        quiet = lambda *_: None  # noqa: E731
+        _SameFile.records = [Record("samefile", "1", "заголовок", "тот же текст", "2026-10-01T00:00:00Z")]
+        first = sync_mod.sync(self.cfg, self.conn, only="samefile", log=quiet)["samefile"]
+        self.assertEqual(first["new"], 1)
+        self.conn.execute(
+            """UPDATE records SET summary = ?, summarized_hash = content_hash, summarized_at = ?
+               WHERE external_id = '1'""",
+            ("карточка", "2026-10-02T00:00:00Z"),
+        )
+        self.conn.commit()
+        _SameFile.records = [Record("samefile", "1", "заголовок", "тот же текст", "2026-10-01T00:00:00Z",
+                                    project="~/p/club")]
+        totals = sync_mod.sync(self.cfg, self.conn, only="samefile", rescan=True, log=quiet)["samefile"]
+        self.assertEqual((totals["new"], totals["changed"], totals["errors"]), (0, 0, 0))
+        self.conn.close()
+        fresh = db.connect(self.cfg["db_path"])
+        self.addCleanup(fresh.close)
+        row = fresh.execute(
+            """SELECT project, summary, summarized_hash, summarized_at, content_hash
+               FROM records WHERE external_id = '1'"""
+        ).fetchone()
+        self.assertEqual(row["project"], "~/p/club")
+        self.assertEqual(row["summary"], "карточка")
+        self.assertEqual(row["summarized_hash"], row["content_hash"])
+        self.assertEqual(row["summarized_at"], "2026-10-02T00:00:00Z")
 
 
 class ExcludeTests(unittest.TestCase):

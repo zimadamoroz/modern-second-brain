@@ -183,13 +183,17 @@ def upsert(conn: sqlite3.Connection, rec: Record) -> str:
     rec.body = redact(rec.body)
     h = content_hash(rec)
     row = conn.execute(
-        "SELECT id, content_hash, location FROM records WHERE source = ? AND external_id = ?",
+        "SELECT id, content_hash, location, project FROM records WHERE source = ? AND external_id = ?",
         (rec.source, rec.external_id),
     ).fetchone()
     if row and row["content_hash"] == h:
         # Тот же разговор в другом файле (Codex сжал rollout-….jsonl в .jsonl.zst): поправить только путь.
         if rec.location and rec.location != row["location"]:
             conn.execute("UPDATE records SET location = ? WHERE id = ?", (rec.location, row["id"]))
+        # Проект мог появиться позже (Cursor читает его из composerData). Пустой project не затирает
+        # уже известный, пересказ не сбрасываем: summarized_hash и summary остаются.
+        if rec.project and rec.project != row["project"]:
+            conn.execute("UPDATE records SET project = ? WHERE id = ?", (rec.project, row["id"]))
         return "same"
     if row:
         conn.execute(
