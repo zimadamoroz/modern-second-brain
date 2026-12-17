@@ -1,9 +1,12 @@
 """Чаты Cursor: агент (composer) и вопросы (ask).
 
 Глобальная база %APPDATA%\\Cursor\\User\\globalStorage\\state.vscdb (на macOS — в Application Support)
-хранит composerData:<id> и bubbleId:<composerId>:<bubbleId>. Папка проекта — в
+хранит composerData:<id> и bubbleId:<composerId>:<bubbleId>. Порядок реплик — в
+fullConversationHeadersOnly, а у чатов нового формата — частями composerConvHeaders:<id>:<NNNNNN>
+(тот же список заголовков; длинный чат разрезан на :000000, :000001, …). Папка проекта — в
 workspaceStorage/<hash>/workspace.json, а состав чатов воркспейса — в его state.vscdb.
-Если чата там нет, папка берётся из путей в composerData: file URI, .cursor и новые файлы.
+Если чата там нет, папка берётся из путей в composerData и в заголовках (toolDisplayPath):
+file URI, .cursor и новые файлы.
 
 База только читается: соединение mode=ro, при занятом файле — копия. Незнакомая схема и битый JSON
 пропускаются, синхронизация из-за одного чата не падает. Пока Cursor запущен, писать в его файл нельзя.
@@ -459,13 +462,59 @@ def _bubble_map(conn: sqlite3.Connection, composer_id: str) -> Dict[str, dict]:
     for key, value in _rows(conn, "cursorDiskKV", prefix + "%"):
         data = _loads(value)
         if isinstance(data, dict):
+            # bubbleId бывает с суффиксом /s:0 и даже с переводом строки — ключ в базе тот же.
             found[key[len(prefix):]] = data
     return found
+
+
+def _header_suffix(part: Tuple[str, list]) -> Tuple[int, object]:
+    suffix = part[0]
+    if suffix.isdigit():
+        return 0, int(suffix)
+    return 1, suffix
+
+
+def _conv_header_map(conn: sqlite3.Connection) -> Dict[str, List[dict]]:
+    """composerConvHeaders:<id>:<NNNNNN> → заголовки реплик по порядку суффикса.
+
+    Новый формат: fullConversationHeadersOnly пустой, цепочка пузырей разрезана на части.
+    Элемент части — тот же заголовок, что раньше лежал в списке (bubbleId, type, grouping).
+    """
+    grouped: Dict[str, List[Tuple[str, list]]] = {}
+    prefix = "composerConvHeaders:"
+    for key, value in _rows(conn, "cursorDiskKV", prefix + "%"):
+        rest = key[len(prefix):]
+        composer_id, sep, suffix = rest.rpartition(":")
+        if not sep or not composer_id:
+            continue
+        data = _loads(value)
+        if not isinstance(data, list):
+            continue
+        grouped.setdefault(composer_id, []).append((suffix, data))
+    found: Dict[str, List[dict]] = {}
+    for composer_id, parts in grouped.items():
+        parts.sort(key=_header_suffix)
+        headers = [item for _suffix, data in parts for item in data if isinstance(item, dict)]
+        if headers:
+            found[composer_id] = headers
+    return found
+
+
+def _headers_for_hint(data: dict, headers: List[dict]) -> dict:
+    """toolDisplayPath из новых заголовков виден той же логике, что пути в composerData."""
+    merged = dict(data)
+    inline = data.get("fullConversationHeadersOnly")
+    if isinstance(inline, list) and inline:
+        merged["fullConversationHeadersOnly"] = list(inline) + list(headers)
+    else:
+        merged["fullConversationHeadersOnly"] = list(headers)
+    return merged
 
 
 def _composer_records(conn: sqlite3.Connection, projects: Dict[str, str], location: Optional[str],
                       fallback_time: str, skip: Set[str]) -> List[Record]:
     records = []
+    conv_headers = _conv_header_map(conn)
     # Сначала забираем все ключи: вложенный запрос пузырей на том же соединении иначе падает.
     for key, value in list(_rows(conn, "cursorDiskKV", "composerData:%")):
         composer_id = key.split(":", 1)[1]
@@ -475,16 +524,24 @@ def _composer_records(conn: sqlite3.Connection, projects: Dict[str, str], locati
         if not isinstance(data, dict):
             continue
         try:
-            headers = data.get("fullConversationHeadersOnly")
-            if isinstance(headers, list) and headers:
-                turns = _turns_from_bubbles(headers, _bubble_map(conn, composer_id))
+            inline = data.get("fullConversationHeadersOnly")
+            split = conv_headers.get(composer_id) or []
+            # Части — полная цепочка нового формата, в том числе продолжение старого чата.
+            # Непустой fullConversationHeadersOnly без частей — прежний формат, его не трогаем.
+            if split:
+                turns = _turns_from_bubbles(split, _bubble_map(conn, composer_id))
+                hint = _headers_for_hint(data, split)
+            elif isinstance(inline, list) and inline:
+                turns = _turns_from_bubbles(inline, _bubble_map(conn, composer_id))
+                hint = data
             else:
                 conversation = data.get("conversation")
                 if not isinstance(conversation, list):
                     conversation = list((data.get("conversationMap") or {}).values()) if isinstance(
                         data.get("conversationMap"), dict) else []
                 turns = _turns_from_list(conversation)
-            project = projects.get(composer_id) or _project_hint(data)
+                hint = data
+            project = projects.get(composer_id) or _project_hint(hint)
             rec = _record("cursor", composer_id, str(data.get("name") or data.get("title") or ""), turns,
                           _stamp(data.get("createdAt")), _stamp(data.get("lastUpdatedAt") or data.get("updatedAt")),
                           project, location, fallback_time)
