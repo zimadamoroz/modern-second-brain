@@ -354,6 +354,184 @@ class CursorProjectHintTests(unittest.TestCase):
         self.assertEqual(project_key(found[CID].project), ("nidera", "nidera"))
 
 
+class CursorConvHeaderTests(unittest.TestCase):
+    """Новый формат: цепочка реплик в composerConvHeaders, fullConversationHeadersOnly пустой."""
+
+    WIN = r"c:\inetpub\wwwroot\fujitravel_8.3\admin\.cursor\rules\php.mdc"
+    ROOT = "c:/inetpub/wwwroot/fujitravel_8.3/admin"
+    FILE = r"c:\inetpub\wwwroot\fujitravel_8.3\admin\src\new.php"
+
+    def parse(self, disk):
+        tmp = Path(tempfile.mkdtemp())
+        user = tmp / "User"
+        path = write_db(user / "globalStorage" / "state.vscdb", disk)
+        before = path.read_bytes()
+        found = CursorConnector(cursor_cfg(tmp, user)).parse(path)
+        self.assertEqual(path.read_bytes(), before)
+        return {rec.external_id: rec for rec in found}
+
+    def test_one_part_reads_bubbles_and_header_path(self):
+        cid = "new-one"
+        paths = "new-data-path"
+        headers = [
+            {"bubbleId": "u1", "type": 1, "grouping": {
+                "isRenderable": True, "hasText": True, "toolDisplayPath": self.WIN,
+            }, "createdAt": "2026-12-16T15:55:36.963Z"},
+            {"bubbleId": "a1/s:0", "type": 2, "grouping": {"isRenderable": True, "hasText": True}},
+        ]
+        found = self.parse([
+            (f"composerData:{cid}", json.dumps({
+                "composerId": cid,
+                "name": "Один кусок",
+                "createdAt": "2026-12-16T15:55:36.963Z",
+                "lastUpdatedAt": "2026-12-16T16:01:00.000Z",
+                "fullConversationHeadersOnly": [],
+                "originalFileStates": {self.FILE: {"content": "<?php"}},
+            })),
+            (f"composerConvHeaders:{cid}:000000", json.dumps(headers)),
+            (f"bubbleId:{cid}:u1", json.dumps({"type": 1, "text": "Обнови правило"})),
+            (f"bubbleId:{cid}:a1/s:0", json.dumps({"type": 2, "text": "Обновил правило."})),
+            (f"composerData:{paths}", json.dumps({
+                "composerId": paths,
+                "name": "Путь из composerData",
+                "fullConversationHeadersOnly": [],
+                "originalFileStates": {self.FILE: {"content": "<?php"}},
+            })),
+            (f"composerConvHeaders:{paths}:000000", json.dumps([
+                {"bubbleId": "u", "type": 1},
+                {"bubbleId": "a", "type": 2},
+            ])),
+            (f"bubbleId:{paths}:u", json.dumps({"type": 1, "text": "Где файл"})),
+            (f"bubbleId:{paths}:a", json.dumps({"type": 2, "text": "В admin/src"})),
+        ])
+        rec = found[cid]
+        self.assertEqual(rec.title, "Один кусок")
+        self.assertEqual(rec.body, "Пользователь: Обнови правило\n\nCursor: Обновил правило.")
+        self.assertEqual(rec.started_at, "2026-12-16T15:55:36Z")
+        self.assertEqual(rec.updated_at, "2026-12-16T16:01:00Z")
+        # .cursor в заголовке важнее файла из composerData: корень воркспейса, не подпапка src.
+        self.assertEqual(rec.project.replace("\\", "/").casefold(), self.ROOT)
+        # Части без toolDisplayPath не затирают пути, которые остались в composerData.
+        self.assertEqual(
+            found[paths].project.replace("\\", "/").casefold(),
+            "c:/inetpub/wwwroot/fujitravel_8.3/admin/src",
+        )
+
+    def test_several_parts_keep_suffix_order(self):
+        cid = "new-many"
+        newline_id = "asst\nid"
+        found = self.parse([
+            (f"composerData:{cid}", json.dumps({
+                "composerId": cid,
+                "name": "Длинный",
+                "fullConversationHeadersOnly": [],
+            })),
+            (f"composerConvHeaders:{cid}:000002", json.dumps([
+                {"bubbleId": "u2", "type": 1},
+                "мусор",
+            ])),
+            (f"composerConvHeaders:{cid}:000001", "{не json"),
+            (f"composerConvHeaders:{cid}:bogus", json.dumps({"bubbleId": "nope", "type": 1})),
+            (f"composerConvHeaders:{cid}:000000", json.dumps([
+                {"bubbleId": "u1", "type": 1, "grouping": {"hasText": True}},
+                {"bubbleId": newline_id, "type": 2},
+            ])),
+            (f"bubbleId:{cid}:u1", json.dumps({"type": 1, "text": "Первый вопрос"})),
+            (f"bubbleId:{cid}:{newline_id}", json.dumps({"type": 2, "text": "Первый ответ"})),
+            (f"bubbleId:{cid}:u2", json.dumps({"type": 1, "text": "Второй вопрос"})),
+        ])
+        self.assertEqual(
+            found[cid].body,
+            "Пользователь: Первый вопрос\n\nCursor: Первый ответ\n\nПользователь: Второй вопрос",
+        )
+        self.assertNotIn("мусор", found[cid].body)
+
+    def test_empty_list_without_parts_keeps_old_fallbacks(self):
+        old = "old-headers"
+        inline = "old-inline"
+        draft = "draft-empty"
+        found = self.parse([
+            (f"composerData:{old}", json.dumps({
+                "composerId": old,
+                "name": "Старый список",
+                "fullConversationHeadersOnly": [
+                    {"bubbleId": "u", "type": 1},
+                    {"bubbleId": "a", "type": 2},
+                ],
+            })),
+            (f"bubbleId:{old}:u", json.dumps({"type": 1, "text": "Как в декабре"})),
+            (f"bubbleId:{old}:a", json.dumps({"type": 2, "text": "Так и читаем"})),
+            (f"composerData:{inline}", json.dumps({
+                "composerId": inline,
+                "fullConversationHeadersOnly": [],
+                "conversation": [
+                    {"type": 1, "text": "Текст прямо в composerData"},
+                    {"type": 2, "text": "И ответ тоже"},
+                ],
+            })),
+            (f"composerData:{draft}", json.dumps({
+                "composerId": draft,
+                "name": "",
+                "fullConversationHeadersOnly": [],
+            })),
+        ])
+        self.assertEqual(set(found), {old, inline})
+        self.assertIn("Как в декабре", found[old].body)
+        self.assertIn("Так и читаем", found[old].body)
+        self.assertEqual(found[inline].title, "Текст прямо в composerData")
+        self.assertIn("И ответ тоже", found[inline].body)
+
+    def test_parts_replace_stale_header_list(self):
+        cid = "continued"
+        found = self.parse([
+            (f"composerData:{cid}", json.dumps({
+                "composerId": cid,
+                "name": "Продолжение",
+                "fullConversationHeadersOnly": [
+                    {"bubbleId": "old-user", "type": 1},
+                    {"bubbleId": "only-old", "type": 1},
+                    {"bubbleId": "old-ai", "type": 2},
+                ],
+            })),
+            (f"composerConvHeaders:{cid}:000000", json.dumps([
+                {"bubbleId": "old-user", "type": 1},
+                {"bubbleId": "old-ai", "type": 2},
+                {"bubbleId": "new-user", "type": 1},
+            ])),
+            (f"bubbleId:{cid}:old-user", json.dumps({"type": 1, "text": "Старый вопрос"})),
+            (f"bubbleId:{cid}:only-old", json.dumps({"type": 1, "text": "Только в старом списке"})),
+            (f"bubbleId:{cid}:old-ai", json.dumps({"type": 2, "text": "Старый ответ"})),
+            (f"bubbleId:{cid}:new-user", json.dumps({"type": 1, "text": "Новый вопрос после 15 декабря"})),
+            (f"bubbleId:{cid}:dropped", json.dumps({"type": 1, "text": "Этого пузыря нет в частях"})),
+        ])
+        self.assertIn("Старый вопрос", found[cid].body)
+        self.assertIn("Новый вопрос после 15 декабря", found[cid].body)
+        self.assertNotIn("Только в старом списке", found[cid].body)
+        self.assertNotIn("Этого пузыря нет в частях", found[cid].body)
+
+    def test_workspace_storage_beats_conv_header_path(self):
+        tmp = Path(tempfile.mkdtemp())
+        user = tree(tmp)
+        path = user / "globalStorage" / "state.vscdb"
+        conn = sqlite3.connect(path)
+        row = conn.execute("SELECT value FROM cursorDiskKV WHERE key = ?", (f"composerData:{CID}",)).fetchone()
+        data = json.loads(row[0])
+        data["fullConversationHeadersOnly"] = []
+        conn.execute("UPDATE cursorDiskKV SET value = ? WHERE key = ?", (json.dumps(data), f"composerData:{CID}"))
+        conn.execute(
+            "INSERT INTO cursorDiskKV (key, value) VALUES (?, ?)",
+            (f"composerConvHeaders:{CID}:000000", json.dumps([
+                {"bubbleId": "u", "type": 1, "grouping": {"toolDisplayPath": self.WIN}},
+                {"bubbleId": "a", "type": 2},
+            ])),
+        )
+        conn.commit()
+        conn.close()
+        found = {rec.external_id: rec for rec in CursorConnector(cursor_cfg(tmp, user)).parse(path)}
+        self.assertIn("Поправь шапку в nidera", found[CID].body)
+        self.assertEqual(project_key(found[CID].project), ("nidera", "nidera"))
+
+
 class CursorProfileTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "каталог Cursor на Windows берётся из APPDATA")
     def test_cyrillic_profile_uses_appdata(self):
